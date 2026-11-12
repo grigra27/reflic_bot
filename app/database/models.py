@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for the Daily Reflection Bot.
+"""SQLAlchemy ORM models for the reflic_bot.
 
 Data models follow baseline sections 33-36. All timestamps are stored as
 timezone-aware UTC values; user-local "today" is derived separately from each

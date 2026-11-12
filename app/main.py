@@ -43,14 +43,14 @@ async def _on_startup(bot: Bot) -> None:
     await bot.set_my_commands(COMMANDS)
     assert runtime.scheduler is not None
     runtime.scheduler.start()
-    logger.info("Daily Reflection Bot started (allowed users: %d)", len(runtime.settings.allowed_telegram_ids))
+    logger.info("reflic_bot started (allowed users: %d)", len(runtime.settings.allowed_telegram_ids))
 
 
 async def _on_shutdown(bot: Bot) -> None:
     runtime = get_runtime()
     if runtime.scheduler is not None:
         runtime.scheduler.shutdown()
-    logger.info("Daily Reflection Bot stopped")
+    logger.info("reflic_bot stopped")
 
 
 async def _on_error(event: ErrorEvent) -> None:

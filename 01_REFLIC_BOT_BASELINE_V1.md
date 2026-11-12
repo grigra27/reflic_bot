@@ -1,4 +1,4 @@
-# Daily Reflection Bot
+# reflic_bot
 ## Technical Specification v1.0
 
 **Статус:** утверждённая спецификация первой версии  
@@ -890,7 +890,7 @@ Scheduler должен учитывать timezone пользователя.
 Рекомендуемая структура:
 
 ```text
-reflection-bot/
+reflic_bot/
 │
 ├── app/
 │   ├── __init__.py

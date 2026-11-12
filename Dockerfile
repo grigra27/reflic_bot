@@ -7,9 +7,10 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 # Install dependencies first for better layer caching.
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md constraints.txt ./
 COPY app ./app
-RUN pip install --upgrade pip && pip install .
+RUN pip install --constraint constraints.txt --upgrade pip \
+    && pip install --constraint constraints.txt .
 
 # Alembic configuration and migrations.
 COPY alembic.ini ./

@@ -1,7 +1,9 @@
+name: reflic_bot
+
 services:
   bot:
     build: .
-    container_name: daily-reflection-bot
+    container_name: reflic_bot
     env_file:
       - .env
     environment:

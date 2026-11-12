@@ -3,8 +3,8 @@
 The pipeline is defined in `.github/workflows/ci-cd.yml`. To make the deploy
 job work you must (1) create a dedicated SSH deploy key, (2) create a
 `production` GitHub **Environment** with the variables and secrets below, and
-(3) — recommended — publish the GHCR package so the server can pull it
-anonymously.
+(3) allow the deployment job to read the linked GHCR package with its temporary
+`GITHUB_TOKEN` (`packages: read`). Public packages also support anonymous pulls.
 
 No Telegram token, user IDs, `.env` contents, root password or long-lived GHCR
 PAT ever go into the workflow source — they live only in the server-side `.env`
@@ -18,18 +18,18 @@ Use a keypair created **just for deployments** — do not reuse your personal SS
 private key.
 
 ```bash
-ssh-keygen -t ed25519 -f ~/.ssh/daily_reflection_deploy -C "daily-reflection-bot-deploy" -N ""
+ssh-keygen -t ed25519 -f ~/.ssh/reflic_bot_deploy -C "reflic_bot-deploy" -N ""
 ```
 
-- Private key: `~/.ssh/daily_reflection_deploy` → goes into a GitHub **Secret**.
-- Public key:  `~/.ssh/daily_reflection_deploy.pub` → goes into the server's
+- Private key: `~/.ssh/reflic_bot_deploy` → goes into a GitHub **Secret**.
+- Public key:  `~/.ssh/reflic_bot_deploy.pub` → goes into the server's
   `/home/deploy/.ssh/authorized_keys` (see `TIMEWEB_SETUP.md` §4).
 
 Print them:
 
 ```bash
-cat ~/.ssh/daily_reflection_deploy       # paste into TIMEWEB_SSH_PRIVATE_KEY
-cat ~/.ssh/daily_reflection_deploy.pub   # paste into the server's authorized_keys
+cat ~/.ssh/reflic_bot_deploy       # paste into TIMEWEB_SSH_PRIVATE_KEY
+cat ~/.ssh/reflic_bot_deploy.pub   # paste into the server's authorized_keys
 ```
 
 ## 2. Collect a `known_hosts` entry (safely)
@@ -61,16 +61,16 @@ production
 | `TIMEWEB_HOST` | `<server-ip-or-hostname>` |
 | `TIMEWEB_SSH_USER` | `deploy` (live production currently uses `root`, see `TIMEWEB_SETUP.md`) |
 | `TIMEWEB_SSH_PORT` | `22` |
-| `TIMEWEB_DEPLOY_PATH` | `/opt/daily-reflection-bot` |
+| `TIMEWEB_DEPLOY_PATH` | `/opt/reflic_bot` |
 
 (If you leave the last three unset, the workflow defaults to `deploy`, `22`, and
-`/opt/daily-reflection-bot`.)
+`/opt/reflic_bot`.)
 
 ### Secrets (Settings → Environment → Secrets)
 
 | Name | Value |
 |---|---|
-| `TIMEWEB_SSH_PRIVATE_KEY` | full contents of `~/.ssh/daily_reflection_deploy` |
+| `TIMEWEB_SSH_PRIVATE_KEY` | full contents of `~/.ssh/reflic_bot_deploy` |
 | `TIMEWEB_SSH_KNOWN_HOSTS` | the verified `known_hosts` line(s) for the server |
 
 Optional: enable **Required reviewers** on the environment so each production
@@ -80,18 +80,19 @@ deploy needs manual approval — a good safety gate for the first releases.
 
 The build job authenticates to GHCR with the built-in `GITHUB_TOKEN`
 (`packages: write`), so no PAT is needed to **push**. On the first run, GitHub
-creates the package as **private**, which would block the server's anonymous
-`docker pull`.
+creates the package as **private**. The deploy job uses `packages: read` and
+passes its temporary token through SSH stdin. The server authenticates inside
+an isolated Docker configuration directory and removes it when the script exits.
 
-**Recommended — make the package public** (the image contains no secrets and the
-repo is already public):
+**Optional — make the package public** for anonymous manual pulls (the image
+contains no runtime secrets and the repository is public):
 
-1. Repository → **Packages** → select `daily-reflection-bot`.
+1. Repository → **Packages** → select `reflic_bot`.
 2. **Package settings** → **Change visibility** → **Make public** → confirm.
 
-After this the VPS pulls without credentials. Keep the package private only if
-you are prepared to `docker login ghcr.io` on the server with a read-only,
-long-lived PAT — that is an alternative path, not the default.
+CI deployment works with either visibility and needs no long-lived registry
+token on the VPS. For a manual private-image deployment, pass a read token via
+stdin and set `GHCR_USERNAME` when invoking `deploy_remote.sh`.
 
 ## 5. How the pipeline behaves
 

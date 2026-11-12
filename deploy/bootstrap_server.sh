@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# One-time, manual server bootstrap for the Daily Reflection Bot.
+# One-time, manual server bootstrap for the reflic_bot.
 # Run as root (or with sudo) ONCE on a fresh Timeweb VPS:
 #
-#   sudo DEPLOY_PUBKEY="$(cat ~/.ssh/daily_reflection_deploy.pub)" \
+#   sudo DEPLOY_PUBKEY="$(cat ~/.ssh/reflic_bot_deploy.pub)" \
 #     bash bootstrap_server.sh
 #
 # This script is idempotent, never deletes application data, and never creates
@@ -14,14 +14,14 @@
 #   - installs the provided deploy public key in authorized_keys
 #   - verifies Docker + the Compose plugin are available
 #   - adds 'deploy' to the docker group
-#   - creates /opt/daily-reflection-bot with data/ and backups/
+#   - creates /opt/reflic_bot with data/ and backups/
 #   - grants shared ./data access via POSIX ACLs (host 'deploy' + container UID)
 #   - prints the remaining MANUAL steps (create .env, GHCR, GitHub secrets)
 
 set -Eeuo pipefail
 
 DEPLOY_USER="${DEPLOY_USER:-deploy}"
-DEPLOY_PATH="${DEPLOY_PATH:-/opt/daily-reflection-bot}"
+DEPLOY_PATH="${DEPLOY_PATH:-/opt/reflic_bot}"
 DEPLOY_PUBKEY="${DEPLOY_PUBKEY:-}"
 APP_UID="${APP_UID:-10001}"   # unprivileged 'appuser' inside the container
 
@@ -36,10 +36,10 @@ if [[ -z "$DEPLOY_PUBKEY" ]]; then
   cat >&2 <<'EOF'
 DEPLOY_PUBKEY is required. Pass the deploy user's SSH *public* key, e.g.:
 
-  sudo DEPLOY_PUBKEY="$(cat ~/.ssh/daily_reflection_deploy.pub)" bash bootstrap_server.sh
+  sudo DEPLOY_PUBKEY="$(cat ~/.ssh/reflic_bot_deploy.pub)" bash bootstrap_server.sh
 
 Generate a dedicated deploy key first if you have not:
-  ssh-keygen -t ed25519 -f ~/.ssh/daily_reflection_deploy -C "daily-reflection-deploy"
+  ssh-keygen -t ed25519 -f ~/.ssh/reflic_bot_deploy -C "reflic_bot-deploy"
 EOF
   exit 1
 fi

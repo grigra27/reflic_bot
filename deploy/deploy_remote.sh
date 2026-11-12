@@ -9,6 +9,7 @@
 # .env, data/ and backups/ are never deleted or rewritten here.
 
 set -Eeuo pipefail
+umask 077
 
 IMAGE_REF="${1:?usage: deploy_remote.sh <image-ref>}"
 
@@ -18,17 +19,22 @@ COMPOSE_FILE="docker-compose.prod.yml"
 DEPLOY_ENV="deploy.env"
 DB_FILE="data/reflection.db"
 BACKUP_DIR="backups"
-CONTAINER="daily-reflection-bot"
+CONTAINER="reflic_bot"
 KEEP_BACKUPS=20
 
 # --- helpers ---------------------------------------------------------------
 
-# The server's root docker config may hold stale/expired ghcr.io credentials
-# that other apps rely on and that must not be touched. Anonymous pulls run
-# from an isolated empty config instead (the package is public).
+# The server's Docker credentials belong to other services. Use an isolated
+# temporary config, optionally authenticated with the CI job's short-lived
+# token from stdin. The EXIT trap removes it on success and failure.
 TMP_DOCKER_CONFIG="$(mktemp -d)"
 trap 'rm -rf "$TMP_DOCKER_CONFIG"' EXIT
 printf '{"auths":{}}\n' > "$TMP_DOCKER_CONFIG/config.json"
+
+if [[ -n "${GHCR_USERNAME:-}" ]]; then
+  DOCKER_CONFIG="$TMP_DOCKER_CONFIG" docker login ghcr.io \
+    --username "$GHCR_USERNAME" --password-stdin >/dev/null
+fi
 
 compose() {
   docker compose --env-file "$DEPLOY_ENV" -f "$COMPOSE_FILE" "$@"
@@ -144,7 +150,9 @@ rollback() {
   fi
 
   echo "IMAGE_REF=${PREV_IMAGE_REF}" > "$DEPLOY_ENV"
-  if compose_pull && compose up -d --remove-orphans && verify_running "$PREV_IMAGE_REF"; then
+  # A locally retained image remains usable if the registry is unavailable.
+  if { docker image inspect "$PREV_IMAGE_REF" >/dev/null 2>&1 || compose_pull; } \
+      && compose up -d --remove-orphans && verify_running "$PREV_IMAGE_REF"; then
     echo "rollback success"
   else
     echo "rollback failure"

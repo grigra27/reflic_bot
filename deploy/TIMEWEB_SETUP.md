@@ -8,7 +8,7 @@ It only pulls a pre-built Docker image and restarts the container.
 Target layout (owned by the `deploy` user; see the note below for the live server):
 
 ```text
-/opt/daily-reflection-bot/
+/opt/reflic_bot/
 ├── docker-compose.prod.yml   # uploaded by CI
 ├── deploy_remote.sh          # uploaded by CI
 ├── deploy.env                # written by CI (deployment metadata: IMAGE_REF)
@@ -22,8 +22,8 @@ Target layout (owned by the `deploy` user; see the note below for the live serve
 > was bootstrapped by hand and does **not** use a `deploy` user:
 >
 > - CI connects as `root` (`TIMEWEB_SSH_USER=root` in the `production`
->   environment) with the dedicated `github-actions-daily-reflection-bot` key;
-> - `/opt/daily-reflection-bot` and everything in it (including `.env`,
+>   environment) with the dedicated `github-actions-reflic_bot` key;
+> - `/opt/reflic_bot` and everything in it (including `.env`,
 >   `data/`, `backups/`) is owned by `root:root`;
 > - `data/` carries only the container ACL: `u:10001:rwx` plus the default
 >   `d:u:10001:rwx` — there is no `u:deploy` entry because the user does not exist.
@@ -79,7 +79,7 @@ personal key — see `GITHUB_SETUP.md`), then install the public key:
 
 ```bash
 install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
-echo "<contents of daily_reflection_deploy.pub>" >> /home/deploy/.ssh/authorized_keys
+echo "<contents of reflic_bot_deploy.pub>" >> /home/deploy/.ssh/authorized_keys
 chmod 600 /home/deploy/.ssh/authorized_keys
 chown deploy:deploy /home/deploy/.ssh/authorized_keys
 ```
@@ -87,18 +87,18 @@ chown deploy:deploy /home/deploy/.ssh/authorized_keys
 ## 5. Create the deploy directory
 
 ```bash
-install -d -m 755 -o deploy -g deploy /opt/daily-reflection-bot
-install -d -m 750 -o deploy -g deploy /opt/daily-reflection-bot/data
-install -d -m 750 -o deploy -g deploy /opt/daily-reflection-bot/backups
+install -d -m 755 -o deploy -g deploy /opt/reflic_bot
+install -d -m 750 -o deploy -g deploy /opt/reflic_bot/data
+install -d -m 750 -o deploy -g deploy /opt/reflic_bot/backups
 ```
 
 ## 6. Create the production application `.env` (secrets — manual, once)
 
-As the `deploy` user (or root, then chown), create `/opt/daily-reflection-bot/.env`
+As the `deploy` user (or root, then chown), create `/opt/reflic_bot/.env`
 from the template `deploy/.env.production.example`:
 
 ```bash
-cat > /opt/daily-reflection-bot/.env <<'ENVC'
+cat > /opt/reflic_bot/.env <<'ENVC'
 TELEGRAM_BOT_TOKEN=<token from BotFather>
 ALLOWED_TELEGRAM_IDS=<id1>,<id2>
 DEFAULT_TIMEZONE=Europe/Moscow
@@ -108,15 +108,15 @@ LOG_LEVEL=INFO
 DATABASE_URL=sqlite:////app/data/reflection.db
 ENVC
 
-chown deploy:deploy /opt/daily-reflection-bot/.env
-chmod 600 /opt/daily-reflection-bot/.env
+chown deploy:deploy /opt/reflic_bot/.env
+chmod 600 /opt/reflic_bot/.env
 ```
 
 This `.env` is server-only. GitHub Actions never reads, uploads, downloads or
 logs it. Keep it out of git.
 
 > `DATABASE_URL` must be the container path `sqlite:////app/data/reflection.db`
-> (four slashes). `/app/data` is bind-mounted to `/opt/daily-reflection-bot/data`,
+> (four slashes). `/app/data` is bind-mounted to `/opt/reflic_bot/data`,
 > so the database persists across redeploys and container recreation.
 
 ## 7. Grant shared access to `./data` (POSIX ACLs)
@@ -138,37 +138,38 @@ acceptable. Use POSIX ACLs instead (provided by the `acl` package, so
 command -v setfacl >/dev/null || apt-get install -y acl   # or: dnf install -y acl
 
 # existing directory: rwx for deploy (owner) and for the container UID, none for others
-setfacl -m u:deploy:rwx,u:10001:rwx /opt/daily-reflection-bot/data
+setfacl -m u:deploy:rwx,u:10001:rwx /opt/reflic_bot/data
 
 # default ACL: files the container creates inherit rw for both principals,
 # no world access — so backups/restore keep working after redeploys
-setfacl -m d:u:deploy:rw-,d:u:10001:rw-,d:o::--- /opt/daily-reflection-bot/data
+setfacl -m d:u:deploy:rw-,d:u:10001:rw-,d:o::--- /opt/reflic_bot/data
 
 # verify
-getfacl /opt/daily-reflection-bot/data
+getfacl /opt/reflic_bot/data
 ```
 
 > Re-running these `setfacl -m` commands is safe (idempotent). `deploy/bootstrap_server.sh`
 > performs exactly this. If files already exist from an earlier run, apply to
 > them once with:
-> `find /opt/daily-reflection-bot/data -exec setfacl -m u:deploy:rw-,u:10001:rw- {} +`
+> `find /opt/reflic_bot/data -exec setfacl -m u:deploy:rw-,u:10001:rw- {} +`
 >
 > ACLs require a filesystem mounted with `acl` support — the default on ext4
 > (standard on Timeweb Cloud). Confirm with `mount | grep ' / ' ` if unsure.
 
 ## 8. Make the GHCR image pullable
 
-The repository is public and the image contains no runtime secrets, so the
-recommended path is to mark the GHCR package **public** after the first publish.
-Then the server can pull anonymously and needs **no** long-lived PAT:
+CI passes its temporary `GITHUB_TOKEN` through SSH stdin and uses an isolated
+Docker configuration that is removed after deployment. A private GHCR package
+therefore needs no persistent registry credentials on the server.
+
+Optionally mark the package **public** to allow anonymous manual pulls:
 
 ```bash
-docker pull ghcr.io/grigra27/daily-reflection-bot:latest   # smoke-test from the server
+docker pull ghcr.io/grigra27/reflic_bot:latest   # smoke-test from the server
 ```
 
-See `GITHUB_SETUP.md` §GHCR for how to flip the visibility. If you keep the
-package private instead, you must `docker login ghcr.io` on the server with a
-read-only PAT before pulls — this is **not** the default path.
+See `GITHUB_SETUP.md` §GHCR for the visibility setting and manual authenticated
+deployments. The deployment script never modifies the server's main Docker config.
 
 ## 9. First deployment
 
@@ -177,7 +178,7 @@ There is nothing to deploy manually — the first push to `main` (or a manual
 compose file, and starts the container. To confirm the environment afterwards:
 
 ```bash
-cd /opt/daily-reflection-bot
+cd /opt/reflic_bot
 cat deploy.env                                   # should hold IMAGE_REF=...
 docker compose --env-file deploy.env -f docker-compose.prod.yml ps
 docker compose --env-file deploy.env -f docker-compose.prod.yml logs --tail=50
@@ -188,11 +189,11 @@ Once running, message the bot `/start` in Telegram so it may send check-ins.
 ## 10. Verification checklist
 
 - [ ] `deploy` user exists, in `docker` group, key-based SSH works without password.
-- [ ] `/opt/daily-reflection-bot/{data,backups}` exist, owned by `deploy`.
+- [ ] `/opt/reflic_bot/{data,backups}` exist, owned by `deploy`.
 - [ ] `getfacl data` shows `u:deploy` and `u:10001` access plus a default ACL; no `other::rwx`.
 - [ ] `.env` exists, `chmod 600`, owned by `deploy`, never in git.
 - [ ] `docker compose version` works for the `deploy` user (group membership).
-- [ ] GHCR package is public (or server is logged in) so `pull` succeeds.
+- [ ] The deployment job has `packages: read` for the linked GHCR package.
 - [ ] Firewall exposes only what your normal admin policy requires — the bot
       uses Telegram long polling and opens **no inbound application port**.
 
@@ -202,10 +203,10 @@ If you need to act directly on the server (CI already rolls back automatically
 on failed deploys):
 
 ```bash
-cd /opt/daily-reflection-bot
+cd /opt/reflic_bot
 # restore a known-good database snapshot:
 cp backups/reflection-<timestamp>.db data/reflection.db && rm -f data/reflection.db-wal data/reflection.db-shm
 # pin a previous image:
-printf 'IMAGE_REF=ghcr.io/grigra27/daily-reflection-bot:sha-<old-sha>\n' > deploy.env
+printf 'IMAGE_REF=ghcr.io/grigra27/reflic_bot:sha-<old-sha>\n' > deploy.env
 docker compose --env-file deploy.env -f docker-compose.prod.yml up -d --remove-orphans
 ```

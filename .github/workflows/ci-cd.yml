@@ -1,4 +1,4 @@
-name: CI/CD
+name: CI/CD reflic_bot
 
 # Production deployment:
 #   push to main -> test -> build image -> deploy over SSH
@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 env:
-  IMAGE_NAME: ghcr.io/grigra27/daily-reflection-bot
+  IMAGE_NAME: ghcr.io/grigra27/reflic_bot
   PYTHON_VERSION: "3.12"
 
 jobs:
@@ -32,8 +32,8 @@ jobs:
 
       - name: Install project + dev dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          python -m pip install --constraint constraints.txt --upgrade pip
+          pip install --constraint constraints.txt -e ".[dev]"
 
       - name: Verify application imports
         # Importing app.main has no side effects (main() only runs under __main__).
@@ -107,10 +107,11 @@ jobs:
     environment:
       name: production
     concurrency:
-      group: daily-reflection-production
+      group: reflic_bot-production
       cancel-in-progress: false
     permissions:
       contents: read
+      packages: read
     env:
       IMAGE_REF: ${{ needs.build.outputs.image_ref }}
       TIMEWEB_HOST: ${{ vars.TIMEWEB_HOST }}
@@ -144,7 +145,7 @@ jobs:
         run: |
           echo "ssh_user=${TIMEWEB_SSH_USER:-deploy}" >> "$GITHUB_OUTPUT"
           echo "ssh_port=${TIMEWEB_SSH_PORT:-22}" >> "$GITHUB_OUTPUT"
-          echo "deploy_path=${TIMEWEB_DEPLOY_PATH:-/opt/daily-reflection-bot}" >> "$GITHUB_OUTPUT"
+          echo "deploy_path=${TIMEWEB_DEPLOY_PATH:-/opt/reflic_bot}" >> "$GITHUB_OUTPUT"
 
       - name: Prepare SSH credentials
         env:
@@ -170,13 +171,16 @@ jobs:
               "${SSH_TARGET}:${DEPLOY_PATH}/"
 
       - name: Run remote deployment
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ssh -i "$HOME/.ssh/deploy_key" \
+          printf '%s' "$GHCR_TOKEN" | ssh -i "$HOME/.ssh/deploy_key" \
               -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
               -o StrictHostKeyChecking=yes \
               -p "$SSH_PORT" \
               "$SSH_TARGET" \
-              "bash ${DEPLOY_PATH}/deploy_remote.sh '${IMAGE_REF}'"
+              "GHCR_USERNAME='${GHCR_USERNAME}' bash '${DEPLOY_PATH}/deploy_remote.sh' '${IMAGE_REF}'"
 
       - name: Deployment summary
         if: always()

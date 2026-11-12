@@ -1,4 +1,13 @@
-# Daily Reflection Bot
+# reflic_bot
+
+Имя Telegram-бота: `@reflic_bot`; репозиторий: `grigra27/reflic_bot`.
+Локальная папка: `~/Dev/reflic_bot`; сервер AMS: `/opt/reflic_bot`.
+Compose-проект и контейнер: `reflic_bot`; образ: `ghcr.io/grigra27/reflic_bot`.
+База остаётся в `data/reflection.db` и подключается в `/app/data`.
+
+CI проверяет код, публикует образ и развёртывает его с временным `GITHUB_TOKEN`.
+Учётные данные GHCR передаются по SSH через stdin и удаляются после деплоя.
+`constraints.txt` сохраняет версии зависимостей работающего сервиса при переименовании.
 
 Приватный Telegram-бот для ежедневной рефлексии. Бот раз в день сам задаёт три
 коротких вопроса (оценка дня, настроение, энергия по шкале 1–5), принимает
@@ -438,7 +447,7 @@ push / PR → GitHub Actions → тесты
                                 ↓ (только push в main)
                         build Docker-образа
                                 ↓
-                          GHCR (ghcr.io/grigra27/daily-reflection-bot)
+                          GHCR (ghcr.io/grigra27/reflic_bot)
                                 ↓ SSH
                           Timeweb VPS
                                 ↓
@@ -461,7 +470,7 @@ push / PR → GitHub Actions → тесты
 - приложение работает через long polling и **не открывает входящих HTTP-портов**
   (без nginx/Traefik/webhook);
 - секреты (`TELEGRAM_BOT_TOKEN`, `ALLOWED_TELEGRAM_IDS`) живут только в
-  серверном `/opt/daily-reflection-bot/.env` и в GitHub Environment — никогда в
+  серверном `/opt/reflic_bot/.env` и в GitHub Environment — никогда в
   коде workflow.
 
 Одновременен максимум один прод-деплой (concurrency group). Ручной повторный
