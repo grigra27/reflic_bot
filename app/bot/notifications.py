@@ -19,6 +19,7 @@ from aiogram.exceptions import TelegramAPIError
 
 from app.bot import evening_flow, food_flow, keyboards, texts
 from app.database.models import MorningIntent
+from app.services.vitamin_service import VITAMIN_ITEMS
 
 logger = logging.getLogger("app.notifications")
 
@@ -83,7 +84,8 @@ async def send_weight_prompt(bot: Bot, chat_id: int) -> None:
 
 # --- Vitamins (v1.3.1 reminder, v1.3.2 ack, v1.3.3 granular checklist) ---------
 async def send_vitamin_reminder(
-    bot: Bot, chat_id: int, target_date: date, taken_items: list[str]
+    bot: Bot, chat_id: int, target_date: date, taken_items: list[str],
+    items: tuple[tuple[str, str], ...] = VITAMIN_ITEMS,
 ) -> None:
     """The daily question with one dated button per item: no FSM, no DB writes.
 
@@ -96,7 +98,7 @@ async def send_vitamin_reminder(
         await bot.send_message(
             chat_id,
             texts.VITAMIN_REMINDER,
-            reply_markup=keyboards.vitamin_reminder_keyboard(target_date, taken_items),
+            reply_markup=keyboards.vitamin_reminder_keyboard(target_date, taken_items, items),
         )
         logger.info("Sent vitamin reminder for %s to chat %s", target_date, chat_id)
     except TelegramAPIError:

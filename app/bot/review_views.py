@@ -6,7 +6,7 @@ from aiogram.types import InlineKeyboardButton as Button
 from aiogram.types import InlineKeyboardMarkup
 
 from app.bot import texts
-from app.services import review_service, vitamin_service
+from app.services import review_service
 
 OUTCOMES = {
     "done": "✅ выполнено",
@@ -166,11 +166,7 @@ def day_text(d: dict) -> str:
         lines += [
             "",
             "💊 Отмечено: "
-            + ", ".join(
-                vitamin_service.item_label(c)
-                for c in d["vitamins"]
-                if vitamin_service.validate_item(c)
-            ),
+            + ", ".join(d["vitamins"]),
         ]
     elif d["legacy_vitamins"]:
         lines += ["", "💊 Старая общая отметка о витаминах (без детализации)."]

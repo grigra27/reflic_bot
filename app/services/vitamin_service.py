@@ -22,6 +22,7 @@ nothing about which supplement was taken.
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
@@ -38,13 +39,10 @@ ACK_WINDOW_DAYS = 1
 VITAMIN_ITEMS: tuple[tuple[str, str], ...] = (
     ("vitamin_d", "Витамин D"),
     ("omega_3", "Омега-3"),
-    ("opti_men", "Opti-Men"),
+    ("daily_vits", "Daily Vits"),
 )
 
 _ITEM_LABELS = dict(VITAMIN_ITEMS)
-
-#: How many separate confirmations make a full vitamin day.
-ITEM_COUNT = len(VITAMIN_ITEMS)
 
 
 class VitaminDateError(ValueError):
@@ -55,12 +53,48 @@ class VitaminItemError(ValueError):
     """The button names an item that is not in the catalog."""
 
 
-def item_label(code: str) -> str:
-    return _ITEM_LABELS[code]
+# Retired keys carry a "-" prefix. Keep their labels for immutable diary entries.
+def active_items(user: User) -> tuple[tuple[str, str], ...]:
+    if user.vitamin_catalog is None:
+        return VITAMIN_ITEMS
+    return tuple((k, v) for k, v in user.vitamin_catalog.items() if not k.startswith("-"))
 
 
-def validate_item(code: str) -> bool:
-    return code in _ITEM_LABELS
+def item_label(user: User, code: str) -> str:
+    catalog = user.vitamin_catalog or {}
+    if code == "opti_men":
+        return "Opti-Men"
+    return catalog.get(code) or catalog.get("-" + code) or _ITEM_LABELS.get(code, code)
+
+
+def change_item(user: User, code: str | None, name: str | None) -> None:
+    """Add, replace or retire an item. Old buttons never confirm a replacement."""
+    items = dict(active_items(user))
+    if code is not None and code not in items:
+        raise VitaminItemError("Список изменился. Открой его заново.")
+    if name is not None:
+        name = " ".join(name.split())
+        if not 1 <= len(name) <= 40 or name.startswith("/") or not any(c.isalnum() for c in name):
+            raise VitaminItemError("Введи название до 40 символов с буквами или цифрами.")
+        if any(v.casefold() == name.casefold() for k, v in items.items() if k != code):
+            raise VitaminItemError("Такой витамин уже есть в списке.")
+        if code is None and len(items) >= 30:
+            raise VitaminItemError("В списке уже 30 витаминов. Сначала убери один.")
+        if code and items[code] == name:
+            return
+    catalog = dict(user.vitamin_catalog) if user.vitamin_catalog is not None else items.copy()
+    new_code = uuid4().hex
+    updated = {}
+    for key, label in catalog.items():
+        if key == code:
+            updated["-" + key] = label
+            if name is not None:
+                updated[new_code] = name
+        else:
+            updated[key] = label
+    if code is None and name is not None:
+        updated[new_code] = name
+    user.vitamin_catalog = updated
 
 
 # ---------------------------------------------------------------------------
@@ -69,12 +103,12 @@ def validate_item(code: str) -> bool:
 def get_taken_items(session: Session, user: User, target_date: date) -> list[str]:
     """Codes confirmed for ``target_date``, in catalog order.
 
-    The order is a property of the catalog, not of the database: tapping Opti-Men
+    The order is a property of the catalog, not of the database: tapping Daily Vits
     first must not move it to the top of tomorrow's checklist.
     """
     rows = VitaminIntakeRepository(session).list_for_day(user.id, target_date)
     taken = {row.item_code for row in rows}
-    return [code for code, _label in VITAMIN_ITEMS if code in taken]
+    return [code for code, _label in active_items(user) if code in taken]
 
 
 def is_item_taken(session: Session, user: User, target_date: date, item_code: str) -> bool:
@@ -82,7 +116,7 @@ def is_item_taken(session: Session, user: User, target_date: date, item_code: st
 
 
 def all_items_taken(session: Session, user: User, target_date: date) -> bool:
-    return len(get_taken_items(session, user, target_date)) == ITEM_COUNT
+    return len(get_taken_items(session, user, target_date)) == len(active_items(user))
 
 
 def mark_item_taken(
@@ -98,7 +132,7 @@ def mark_item_taken(
     ``now`` is the injectable real time of the tap: it also fixes the reference
     Reflection Day, so a tap at 01:30 still counts for the previous evening.
     """
-    if not validate_item(item_code):
+    if item_code not in dict(active_items(user)):
         raise VitaminItemError(f"unknown vitamin item: {item_code}")
     current = reflection_day(user.timezone, now)
     check_date(user, target_date, today=current)

@@ -163,11 +163,12 @@ class ReflectionScheduler:
             target_date = reflection_day(user.timezone)
             legacy_answer = vitamin_service.is_taken(session, user, target_date)
             taken_items = vitamin_service.get_taken_items(session, user, target_date)
-            all_taken = vitamin_service.all_items_taken(session, user, target_date)
+            items = vitamin_service.active_items(user)
+            all_taken = len(taken_items) == len(items)
         if legacy_answer or all_taken:
             logger.info("Vitamin reminder skipped for user %s: already confirmed today", user_pk)
             return
-        await notifications.send_vitamin_reminder(self._bot, chat_id, target_date, taken_items)
+        await notifications.send_vitamin_reminder(self._bot, chat_id, target_date, taken_items, items)
 
     # -- job management -----------------------------------------------------
     def _add_job(

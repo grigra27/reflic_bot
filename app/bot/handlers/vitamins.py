@@ -79,7 +79,8 @@ async def cb_confirm_item(cb: CallbackQuery) -> None:
             # a draft, so there is no "submit" and nothing to undo.
             vitamin_service.mark_item_taken(session, user, target_date, item_code)
             taken = vitamin_service.get_taken_items(session, user, target_date)
-            complete = vitamin_service.all_items_taken(session, user, target_date)
+            items = vitamin_service.active_items(user)
+            complete = len(taken) == len(items)
     except VitaminDateError:
         await cb.answer(texts.VITAMIN_STALE, show_alert=True)
         return
@@ -91,7 +92,7 @@ async def cb_confirm_item(cb: CallbackQuery) -> None:
     if complete:
         await _render(cb, texts.VITAMIN_ALL_TAKEN, None)
     else:
-        markup = keyboards.vitamin_reminder_keyboard(target_date, taken)
+        markup = keyboards.vitamin_reminder_keyboard(target_date, taken, items)
         await _render(cb, texts.VITAMIN_REMINDER, markup)
 
 

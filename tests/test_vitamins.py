@@ -118,7 +118,7 @@ async def test_send_vitamin_reminder_asks_with_three_dated_buttons() -> None:
     assert _buttons(bot.kwargs[0]["reply_markup"]) == [
         ("⬜ Витамин D", "vit:item:vitamin_d:2026-10-14"),
         ("⬜ Омега-3", "vit:item:omega_3:2026-10-14"),
-        ("⬜ Opti-Men", "vit:item:opti_men:2026-10-14"),
+        ("⬜ Daily Vits", "vit:item:daily_vits:2026-10-14"),
     ]
 
 
@@ -131,37 +131,33 @@ async def test_send_vitamin_reminder_shows_the_already_confirmed_items() -> None
     assert _checklist(bot.kwargs[0]["reply_markup"]) == [
         "⬜ Витамин D",
         "✅ Омега-3",
-        "⬜ Opti-Men",
+        "⬜ Daily Vits",
     ]
 
 
 def test_vitamin_reminder_keyboard_is_three_buttons_in_catalog_order() -> None:
-    markup = keyboards.vitamin_reminder_keyboard(date(2026, 10, 14), ["opti_men"])
+    markup = keyboards.vitamin_reminder_keyboard(date(2026, 10, 14), ["daily_vits"])
     rows = markup.inline_keyboard
     # One item per line: a single compact message, never three messages.
     assert [len(row) for row in rows] == [1, 1, 1]
-    assert _checklist(markup) == ["⬜ Витамин D", "⬜ Омега-3", "✅ Opti-Men"]
+    assert _checklist(markup) == ["⬜ Витамин D", "⬜ Омега-3", "✅ Daily Vits"]
     data = [b.callback_data for row in rows for b in row]
     assert data == [
         "vit:item:vitamin_d:2026-10-14",
         "vit:item:omega_3:2026-10-14",
-        "vit:item:opti_men:2026-10-14",
+        "vit:item:daily_vits:2026-10-14",
     ]
     # Stable codes and dates only, stateless and well under Telegram's 64-byte cap.
     assert all(len(b.callback_data.encode()) <= 64 for row in rows for b in row)
 
 
-def test_vitamin_catalog_is_exactly_three_stable_items() -> None:
+def test_default_vitamin_catalog(user) -> None:
     assert vitamin_service.VITAMIN_ITEMS == (
         ("vitamin_d", "Витамин D"),
         ("omega_3", "Омега-3"),
-        ("opti_men", "Opti-Men"),
+        ("daily_vits", "Daily Vits"),
     )
-    assert vitamin_service.ITEM_COUNT == 3
-    assert vitamin_service.item_label("omega_3") == "Омега-3"
-    assert vitamin_service.validate_item("vitamin_d") is True
-    assert vitamin_service.validate_item("витамин_d") is False
-    assert vitamin_service.validate_item("") is False
+    assert vitamin_service.item_label(user, "omega_3") == "Омега-3"
 
 
 # --------------------------------------------------------------------------
@@ -764,12 +760,12 @@ async def test_vitamin_job_sends_the_question_with_the_dated_buttons(
     assert bot.buttons == [
         f"vit:item:vitamin_d:{day}",
         f"vit:item:omega_3:{day}",
-        f"vit:item:opti_men:{day}",
+        f"vit:item:daily_vits:{day}",
     ]
     assert _checklist(bot.kwargs[0]["reply_markup"]) == [
         "⬜ Витамин D",
         "⬜ Омега-3",
-        "⬜ Opti-Men",
+        "⬜ Daily Vits",
     ]
 
 
@@ -948,10 +944,10 @@ def test_each_item_is_recorded_separately_and_read_in_catalog_order(
     day = _today()
     # Tapped in the reverse order: the catalog, not the database, decides how the
     # checklist renders.
-    vitamin_service.mark_item_taken(session, user, day, "opti_men")
+    vitamin_service.mark_item_taken(session, user, day, "daily_vits")
     vitamin_service.mark_item_taken(session, user, day, "vitamin_d")
 
-    assert vitamin_service.get_taken_items(session, user, day) == ["vitamin_d", "opti_men"]
+    assert vitamin_service.get_taken_items(session, user, day) == ["vitamin_d", "daily_vits"]
     assert vitamin_service.is_item_taken(session, user, day, "vitamin_d") is True
     assert vitamin_service.is_item_taken(session, user, day, "omega_3") is False
     # One tap is deliberately NOT a closed day.
@@ -1004,7 +1000,7 @@ def test_every_item_keeps_its_own_first_timestamp(session: Session, user: User) 
     taps = {
         "vitamin_d": datetime(2026, 10, 14, 19, 10, tzinfo=UTC),
         "omega_3": datetime(2026, 10, 14, 21, 40, tzinfo=UTC),
-        "opti_men": datetime(2026, 10, 14, 22, 15, tzinfo=UTC),
+        "daily_vits": datetime(2026, 10, 14, 22, 15, tzinfo=UTC),
     }
     for code, when in taps.items():
         assert reflection_day(user.timezone, when) == target
@@ -1055,14 +1051,14 @@ async def test_three_taps_walk_the_checklist_to_completion(
     message = bot_message(111)
 
     await vitamins_handlers.cb_confirm_item(AlertCallback(f"vit:item:vitamin_d:{day}", 111, message))
-    assert _checklist(message.edit_markups[-1]) == ["✅ Витамин D", "⬜ Омега-3", "⬜ Opti-Men"]
+    assert _checklist(message.edit_markups[-1]) == ["✅ Витамин D", "⬜ Омега-3", "⬜ Daily Vits"]
     assert _intakes(session_factory, 111) == [(day, "vitamin_d")]
 
     await vitamins_handlers.cb_confirm_item(AlertCallback(f"vit:item:omega_3:{day}", 111, message))
-    assert _checklist(message.edit_markups[-1]) == ["✅ Витамин D", "✅ Омега-3", "⬜ Opti-Men"]
+    assert _checklist(message.edit_markups[-1]) == ["✅ Витамин D", "✅ Омега-3", "⬜ Daily Vits"]
     assert _intakes(session_factory, 111) == [(day, "vitamin_d"), (day, "omega_3")]
 
-    final = AlertCallback(f"vit:item:opti_men:{day}", 111, message)
+    final = AlertCallback(f"vit:item:daily_vits:{day}", 111, message)
     await vitamins_handlers.cb_confirm_item(final)
 
     assert texts.VITAMIN_ALL_TAKEN == "✅ Все витамины приняты."
@@ -1079,7 +1075,7 @@ async def test_three_taps_walk_the_checklist_to_completion(
     assert _intakes(session_factory, 111) == [
         (day, "vitamin_d"),
         (day, "omega_3"),
-        (day, "opti_men"),
+        (day, "daily_vits"),
     ]
 
 
@@ -1097,7 +1093,7 @@ async def test_repeat_tap_is_idempotent_and_never_unchecks(
     assert again.answered == 1
     assert again.alerts == []
     # Tapping an ✅ item again keeps it ✅: this is an acknowledgement, not a toggle.
-    assert _checklist(again.message.edit_markups[-1]) == ["✅ Витамин D", "⬜ Омега-3", "⬜ Opti-Men"]
+    assert _checklist(again.message.edit_markups[-1]) == ["✅ Витамин D", "⬜ Омега-3", "⬜ Daily Vits"]
     assert _intakes(session_factory, 111) == [(day, "vitamin_d")]
 
 
@@ -1262,7 +1258,7 @@ async def test_partial_evening_survives_a_restart(settings, session_factory) -> 
         runtime_module._runtime = None
 
     assert _intakes(session_factory, 111) == [(day, "vitamin_d"), (day, "omega_3")]
-    assert _checklist(cb.message.edit_markups[-1]) == ["✅ Витамин D", "✅ Омега-3", "⬜ Opti-Men"]
+    assert _checklist(cb.message.edit_markups[-1]) == ["✅ Витамин D", "✅ Омега-3", "⬜ Daily Vits"]
 
 
 # --------------------------------------------------------------------------
@@ -1321,7 +1317,7 @@ async def test_vitamin_job_marks_a_half_confirmed_day_in_the_checklist(
     assert _checklist(bot.kwargs[0]["reply_markup"]) == [
         "✅ Витамин D",
         "⬜ Омега-3",
-        "⬜ Opti-Men",
+        "⬜ Daily Vits",
     ]
 
 
@@ -1489,3 +1485,58 @@ def test_vitamin_intakes_downgrade_and_reupgrade(tmp_path: Path) -> None:
         assert con.execute("SELECT COUNT(*) FROM vitamin_intakes").fetchone()[0] == 0
     finally:
         con.close()
+
+
+async def test_personal_vitamin_editor(app_runtime, session_factory):  # noqa: F811
+    pk = await _start_user(session_factory)
+    other = await _start_user(session_factory, 222)
+    state = FakeState()
+
+    async def tap(action):
+        cb = callback("vc:" + action)
+        await settings_handlers.edit_catalog(cb, state)
+        return cb.message.edit_markups[-1]
+
+    await tap("add")
+    await settings_handlers.save_vitamin(user_message(text=" daily VITS "), state)
+    assert state.state == SettingsStates.waiting_vitamin_name
+    await settings_handlers.save_vitamin(user_message(text="Магний"), state)
+    assert state.state is None
+    markup = await tap("today")
+    assert _checklist(markup)[-1] == "⬜ Магний"
+    button = markup.inline_keyboard[-1][0]
+    assert len(button.callback_data.encode()) <= 64
+    code = button.callback_data.split(":")[2]
+    await vitamins_handlers.cb_confirm_item(callback(button.callback_data))
+    await tap("replace:" + code)
+    await settings_handlers.save_vitamin(user_message(text="Цинк"), state)
+    await tap("remove:omega_3")
+    assert "⬜ Омега-3" in _checklist(await tap("today"))
+    await tap("confirm:omega_3")
+    assert _checklist(await tap("today")) == ["⬜ Витамин D", "⬜ Daily Vits", "⬜ Цинк"]
+    with session_scope(session_factory) as session:
+        u = session.get(User, pk)
+        day = reflection_day(u.timezone)
+        assert vitamin_service.is_item_taken(session, u, day, code)
+        assert vitamin_service.item_label(u, code) == "Магний"
+        assert vitamin_service.item_label(u, "opti_men") == "Opti-Men"
+        for stale in (code, "opti_men", "omega_3"):
+            with pytest.raises(vitamin_service.VitaminItemError):
+                vitamin_service.mark_item_taken(session, u, day, stale)
+        assert vitamin_service.active_items(session.get(User, other)) == vitamin_service.VITAMIN_ITEMS
+
+
+async def test_empty_vitamin_list_pauses_reminders(session, session_factory):
+    u = _mk_user(session)
+    for code, _ in vitamin_service.active_items(u):
+        vitamin_service.change_item(u, code, None)
+    session.commit()
+    bot = FakeBot()
+    sched = ReflectionScheduler(session_factory, bot)
+    await sched._vitamin_reminder_job(u.id)
+    assert not bot.sent
+    vitamin_service.change_item(u, None, "Цинк")
+    session.commit()
+    await sched._vitamin_reminder_job(u.id)
+    assert len(bot.sent) == 1
+    assert _checklist(bot.kwargs[0]["reply_markup"]) == ["⬜ Цинк"]

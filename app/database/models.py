@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     Date,
@@ -74,6 +75,7 @@ class User(Base):
     vitamin_reminder_time: Mapped[str] = mapped_column(
         String(5), default="22:00", nullable=False
     )
+    vitamin_catalog: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
     vitamin_reminder_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

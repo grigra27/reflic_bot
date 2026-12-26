@@ -220,6 +220,7 @@ def settings_keyboard(vitamin_enabled: bool) -> InlineKeyboardMarkup:
                     callback_data="se:vto",
                 ),
             ],
+            [InlineKeyboardButton(text="✏️ Изменить список витаминов", callback_data="vc:list")],
         ]
     )
 
@@ -312,7 +313,9 @@ def food_rules_settings_keyboard(active: list[str], catalog: tuple[str, ...]) ->
 
 
 # --- Vitamins (v1.3.2 single ack, v1.3.3 granular checklist) -------------------
-def vitamin_reminder_keyboard(target_date: date, taken_items: list[str]) -> InlineKeyboardMarkup:
+def vitamin_reminder_keyboard(target_date: date, taken_items: list[str],
+    items: tuple[tuple[str, str], ...] = VITAMIN_ITEMS,
+) -> InlineKeyboardMarkup:
     """One button per vitamin item, always in catalog order.
 
     Confirmed items read ✅, the rest ⬜, and each button keeps its own dated
@@ -331,6 +334,6 @@ def vitamin_reminder_keyboard(target_date: date, taken_items: list[str]) -> Inli
                     callback_data=f"vit:item:{code}:{day}",
                 )
             ]
-            for code, label in VITAMIN_ITEMS
+            for code, label in items
         ]
     )

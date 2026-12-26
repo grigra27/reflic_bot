@@ -49,6 +49,7 @@ class SettingsStates(StatesGroup):
     waiting_checkin_time = State()
     waiting_reminder_time = State()
     waiting_vitamin_time = State()
+    waiting_vitamin_name = State()
     waiting_timezone = State()
 
 

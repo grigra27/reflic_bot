@@ -13,7 +13,7 @@ from collections.abc import Callable
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy.orm import Session
 
 from app.bot import keyboards, texts
@@ -22,10 +22,11 @@ from app.bot.states import SettingsStates
 from app.database.models import User
 from app.database.session import session_scope
 from app.runtime import get_runtime
-from app.services import food_service, settings_service
+from app.services import food_service, settings_service, vitamin_service
 from app.services.auth_service import authorize
 from app.services.food_service import FoodValidationError
 from app.services.settings_service import InvalidSettingError
+from app.services.time_service import reflection_day
 
 router = Router(name="settings")
 router.message.filter(AuthorizedFilter(), PrivateChatFilter())
@@ -33,14 +34,18 @@ router.callback_query.filter(AuthorizedFilter(), PrivateChatFilter())
 
 
 def _settings_text(user: User) -> str:
-    return texts.settings_message(
-        user.morning_time, user.checkin_time, user.reminder_time, user.timezone
-    ) + texts.food_settings_block(
-        user.food_morning_time,
-        user.food_evening_time,
-        user.weight_time,
-        len(food_service.active_rules(user)),
-    ) + texts.vitamin_settings_block(user.vitamin_reminder_enabled, user.vitamin_reminder_time)
+    return (
+        texts.settings_message(
+            user.morning_time, user.checkin_time, user.reminder_time, user.timezone
+        )
+        + texts.food_settings_block(
+            user.food_morning_time,
+            user.food_evening_time,
+            user.weight_time,
+            len(food_service.active_rules(user)),
+        )
+        + texts.vitamin_settings_block(user.vitamin_reminder_enabled, user.vitamin_reminder_time)
+    )
 
 
 async def _render_settings(message: Message) -> None:
@@ -49,9 +54,7 @@ async def _render_settings(message: Message) -> None:
         user = authorize(session, runtime.settings, message.from_user.id)
         text = _settings_text(user)
         enabled = user.vitamin_reminder_enabled
-    await message.answer(
-        text, reply_markup=keyboards.settings_keyboard(enabled)
-    )
+    await message.answer(text, reply_markup=keyboards.settings_keyboard(enabled))
 
 
 @router.message(Command("settings"))
@@ -133,9 +136,7 @@ async def toggle_vitamin_reminder(cb: CallbackQuery) -> None:
         runtime.scheduler.reschedule_user(user_pk)
     await cb.answer()
     if cb.message is not None:
-        await cb.message.edit_text(
-            text, reply_markup=keyboards.settings_keyboard(enabled)
-        )
+        await cb.message.edit_text(text, reply_markup=keyboards.settings_keyboard(enabled))
 
 
 @router.callback_query(F.data == "se:fr")
@@ -218,16 +219,12 @@ async def set_tz(message: Message, state: FSMContext) -> None:
 
 @router.message(SettingsStates.waiting_food_morning_time, F.text)
 async def set_food_morning(message: Message, state: FSMContext) -> None:
-    await _apply_entry(
-        message, state, settings_service.set_food_morning_time, texts.INVALID_TIME
-    )
+    await _apply_entry(message, state, settings_service.set_food_morning_time, texts.INVALID_TIME)
 
 
 @router.message(SettingsStates.waiting_food_evening_time, F.text)
 async def set_food_evening(message: Message, state: FSMContext) -> None:
-    await _apply_entry(
-        message, state, settings_service.set_food_evening_time, texts.INVALID_TIME
-    )
+    await _apply_entry(message, state, settings_service.set_food_evening_time, texts.INVALID_TIME)
 
 
 @router.message(SettingsStates.waiting_weight_time, F.text)
@@ -240,3 +237,98 @@ async def set_vitamin_time(message: Message, state: FSMContext) -> None:
     await _apply_entry(
         message, state, settings_service.set_vitamin_reminder_time, texts.INVALID_TIME
     )
+
+
+def _controls(*actions: tuple[str, str]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=text, callback_data="vc:" + action)]
+            for text, action in actions
+        ]
+    )
+
+
+_BACK = ("↩️ К списку", "list")
+
+
+def _catalog_view(user: User) -> tuple[str, InlineKeyboardMarkup]:
+    items = vitamin_service.active_items(user)
+    actions = [(label, "choose:" + code) for code, label in items]
+    actions.append(("➕ Добавить витамин", "add"))
+    if items:
+        actions.append(("☑️ Отметить за сегодня", "today"))
+    actions.append(("⚙️ Настройки", "settings"))
+    text = (
+        "Выбери витамин, чтобы заменить или убрать его."
+        if items
+        else "Список пуст. Напоминаний не будет, пока ты не добавишь витамин."
+    )
+    return "💊 Мои витамины\n" + text, _controls(*actions)
+
+
+@router.callback_query(F.data.startswith("vc:"))
+async def edit_catalog(cb: CallbackQuery, state: FSMContext) -> None:
+    action, _, code = (cb.data or "")[3:].partition(":")
+    runtime = get_runtime()
+    if cb.message is None:
+        await cb.answer()
+        return
+    await state.clear()
+    with session_scope(runtime.session_factory) as session:
+        user = authorize(session, runtime.settings, cb.from_user.id)
+        items = vitamin_service.active_items(user)
+        label = dict(items).get(code)
+        text, markup = _catalog_view(user)
+        if action == "settings":
+            text = _settings_text(user)
+            markup = keyboards.settings_keyboard(user.vitamin_reminder_enabled)
+        elif action == "today" and items:
+            day = reflection_day(user.timezone)
+            taken = vitamin_service.get_taken_items(session, user, day)
+            if len(taken) == len(items):
+                text, markup = texts.VITAMIN_ALL_TAKEN, _controls(_BACK)
+            else:
+                text = texts.VITAMIN_REMINDER
+                markup = keyboards.vitamin_reminder_keyboard(day, taken, items)
+        elif action == "add" or (action == "replace" and label):
+            await state.set_state(SettingsStates.waiting_vitamin_name)
+            await state.update_data(vitamin_code=code if action == "replace" else None)
+            text = "Пришли название витамина одним сообщением (до 40 символов)."
+            if label:
+                text += "\nСтарые отметки сохранят прежнее название."
+            markup = _controls(("Отмена", "list"))
+        elif label and action == "choose":
+            text = label
+            markup = _controls(
+                ("✏️ Заменить", "replace:" + code), ("➖ Убрать", "remove:" + code), _BACK
+            )
+        elif label and action == "remove":
+            text = f"Убрать «{label}» из списка? Старые отметки сохранятся."
+            markup = _controls(("Да, убрать", "confirm:" + code), ("Отмена", "list"))
+        elif label and action == "confirm":
+            vitamin_service.change_item(user, code, None)
+            text, markup = _catalog_view(user)
+    await cb.answer()
+    await cb.message.edit_text(
+        text, reply_markup=markup, parse_mode="HTML" if action == "settings" else None
+    )
+
+
+@router.message(
+    SettingsStates.waiting_vitamin_name,
+    F.text & ~F.text.startswith("/") & (F.text != keyboards.reply.BTN_FOOD),
+)
+async def save_vitamin(message: Message, state: FSMContext) -> None:
+    runtime = get_runtime()
+    data = await state.get_data()
+    code = data["vitamin_code"]
+    try:
+        with session_scope(runtime.session_factory) as session:
+            user = authorize(session, runtime.settings, message.from_user.id)
+            vitamin_service.change_item(user, code, message.text)
+            text, markup = _catalog_view(user)
+    except vitamin_service.VitaminItemError as exc:
+        await message.answer(str(exc), reply_markup=_controls(("Отмена", "list")))
+        return
+    await state.clear()
+    await message.answer("✅ Список сохранён.\n\n" + text, reply_markup=markup)

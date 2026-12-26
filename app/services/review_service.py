@@ -23,6 +23,7 @@ from app.database.repositories import (
     FoodDayRepository,
     MorningIntentRepository,
 )
+from app.services import vitamin_service
 from app.services.time_service import reflection_day, week_start_date
 
 
@@ -68,7 +69,7 @@ def days(session: Session, user: User, start: date, end: date) -> list[dict]:
             VitaminIntake.user_id == user.id, VitaminIntake.vitamin_date.between(start, end)
         )
     ):
-        vitamins.setdefault(v.vitamin_date, []).append(v.item_code)
+        vitamins.setdefault(v.vitamin_date, []).append(vitamin_service.item_label(user, v.item_code))
     legacy = set(
         session.scalars(
             select(VitaminLog.vitamin_date).where(
