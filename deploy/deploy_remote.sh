@@ -5,8 +5,8 @@
 #
 # Usage: deploy_remote.sh <image-ref>
 #
-# It only touches deploy.env and the Docker Compose resources. The application
-# .env, data/ and backups/ are never deleted or rewritten here.
+# Writes deploy.env and rotates SQLite snapshots. Rollback can replace the DB
+# and remove WAL/SHM after Compose stops. Application .env stays untouched.
 
 set -Eeuo pipefail
 umask 077

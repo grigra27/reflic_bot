@@ -4,6 +4,7 @@
 !.env.example
 
 # Local database & runtime data
+/backups/
 data/*.db
 data/*.db-shm
 data/*.db-wal

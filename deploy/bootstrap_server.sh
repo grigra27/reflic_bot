@@ -140,6 +140,7 @@ cat <<EOF
 TELEGRAM_BOT_TOKEN=<token from BotFather>
 ALLOWED_TELEGRAM_IDS=<id1>,<id2>
 DEFAULT_TIMEZONE=Europe/Moscow
+DEFAULT_MORNING_TIME=08:30
 DEFAULT_CHECKIN_TIME=21:30
 DEFAULT_REMINDER_TIME=23:00
 LOG_LEVEL=INFO
@@ -149,8 +150,8 @@ ENVC
      chown ${DEPLOY_USER}:${DEPLOY_USER} ${DEPLOY_PATH}/.env
      (see deploy/.env.production.example in the repository for reference)
 
-2. After the first image is published, make the GHCR package public
-   (recommended) so the server can pull it anonymously. See deploy/GITHUB_SETUP.md.
+2. Allow the deployment workflow to read the linked GHCR package.
+   CI uses a temporary token. See deploy/GITHUB_SETUP.md.
 
 3. Configure the GitHub 'production' environment (secrets + variables)
    and add the deploy public key — see deploy/GITHUB_SETUP.md.

@@ -1,118 +1,62 @@
-# GitHub configuration for CI/CD
+# GitHub Actions и публикация Reflic Bot
 
-The pipeline is defined in `.github/workflows/ci-cd.yml`. To make the deploy
-job work you must (1) create a dedicated SSH deploy key, (2) create a
-`production` GitHub **Environment** with the variables and secrets below, and
-(3) allow the deployment job to read the linked GHCR package with its temporary
-`GITHUB_TOKEN` (`packages: read`). Public packages also support anonymous pulls.
+[Главная](../README.md) · [Подготовка сервера и восстановление](TIMEWEB_SETUP.md) · [Workflow](../.github/workflows/ci-cd.yml)
 
-No Telegram token, user IDs, `.env` contents, root password or long-lived GHCR
-PAT ever go into the workflow source — they live only in the server-side `.env`
-or in protected GitHub Environment values.
+## Что запускает выпуск
 
----
+| Событие | Проверки | Публикация образа и выкладка |
+|---|---|---|
+| Pull request в `main` | Да | Нет |
+| Обычный push в `main` | Да | Да |
+| Ручной запуск на `main` | Да | Да |
+| Ручной запуск на другой ветке | Да | Нет |
 
-## 1. Generate a dedicated deployment SSH key
+Обычный push документации в `main` тоже запускает выпуск. Для отдельного коммита только с документацией без выкладки в проекте используется `[skip ci]`. В этом случае автоматические тесты пропускаются, а SHA образа остаётся прежним.
 
-Use a keypair created **just for deployments** — do not reuse your personal SSH
-private key.
+1. **Test** устанавливает Python 3.12 и зависимости с ограничениями версий, проверяет импорты, запускает pytest и применяет миграции к временной SQLite.
+2. **Build and publish image** собирает образ из [Dockerfile](../Dockerfile), публикует `latest` и `sha-<полный SHA>` в `ghcr.io/grigra27/reflic_bot`. Для выкладки выбирается тег коммита.
+3. **Deploy to production** использует окружение `production` и группу `reflic_bot-production`. Задание проверяет параметры, копирует Compose и скрипт, передаёт временный токен через stdin SSH и запускает [deploy_remote.sh](deploy_remote.sh). Описание проверок и границ отката есть в [руководстве сервера](TIMEWEB_SETUP.md).
 
-```bash
-ssh-keygen -t ed25519 -f ~/.ssh/reflic_bot_deploy -C "reflic_bot-deploy" -N ""
-```
+## Настройка окружения production
 
-- Private key: `~/.ssh/reflic_bot_deploy` → goes into a GitHub **Secret**.
-- Public key:  `~/.ssh/reflic_bot_deploy.pub` → goes into the server's
-  `/home/deploy/.ssh/authorized_keys` (see `TIMEWEB_SETUP.md` §4).
+В Settings → Environments создайте `production`. Значения ниже описывают новую установку. Перед работой с существующей проверьте её фактические переменные.
 
-Print them:
+| Тип | Имя | Значение |
+|---|---|---|
+| Variable | `TIMEWEB_HOST` | Обязательное имя узла или IP |
+| Variable | `TIMEWEB_SSH_USER` | SSH-пользователь, по умолчанию `deploy` |
+| Variable | `TIMEWEB_SSH_PORT` | По умолчанию `22` |
+| Variable | `TIMEWEB_DEPLOY_PATH` | По умолчанию `/opt/reflic_bot` |
+| Secret | `TIMEWEB_SSH_PRIVATE_KEY` | Выделенный закрытый ключ выкладки целиком |
+| Secret | `TIMEWEB_SSH_KNOWN_HOSTS` | Проверенная запись сервера с учётом порта |
 
-```bash
-cat ~/.ssh/reflic_bot_deploy       # paste into TIMEWEB_SSH_PRIVATE_KEY
-cat ~/.ssh/reflic_bot_deploy.pub   # paste into the server's authorized_keys
-```
-
-## 2. Collect a `known_hosts` entry (safely)
-
-Do **not** disable host key checking. Obtain the server key and verify its
-fingerprint out-of-band (Timeweb control panel / your first interactive login).
+Создайте отдельную пару ключей на доверенной машине, выбрав свободное имя файла. Публичную часть установите на сервере. Закрытую часть передайте напрямую в Secret. Пример для GitHub CLI из корня репозитория:
 
 ```bash
-# <server-ip> and port 22 shown as an example
-ssh-keyscan -t ed25519,rsa <server-ip> > known_hosts.txt
-cat known_hosts.txt          # paste into TIMEWEB_SSH_KNOWN_HOSTS
+ssh-keygen -t ed25519 -f ~/.ssh/reflic_bot_deploy -C reflic_bot-deploy -N ''
+gh secret set TIMEWEB_SSH_PRIVATE_KEY --env production < ~/.ssh/reflic_bot_deploy
 ```
 
-Confirm the printed fingerprints match what the provider/console reports before
-trusting them.
+Получите ключ хоста и сравните отпечаток с полученным через независимую консоль провайдера. Подставьте свои значения.
 
-## 3. Create the `production` environment
-
-Repository → **Settings → Environments → New environment** → name it exactly:
-
-```text
-production
+```bash
+host=example.org
+port=22
+keys=$(mktemp)
+ssh-keyscan -p "$port" -t ed25519 "$host" > "$keys"
+ssh-keygen -lf "$keys"
 ```
 
-### Variables (Settings → Environment → Variables)
+Только после совпадения выполните `gh secret set TIMEWEB_SSH_KNOWN_HOSTS --env production < "$keys"`. Workflow использует строгую проверку ключа хоста.
 
-| Name | Example / default |
-|---|---|
-| `TIMEWEB_HOST` | `<server-ip-or-hostname>` |
-| `TIMEWEB_SSH_USER` | `deploy` (live production currently uses `root`, see `TIMEWEB_SETUP.md`) |
-| `TIMEWEB_SSH_PORT` | `22` |
-| `TIMEWEB_DEPLOY_PATH` | `/opt/reflic_bot` |
+## Доступ к GHCR
 
-(If you leave the last three unset, the workflow defaults to `deploy`, `22`, and
-`/opt/reflic_bot`.)
+Пакет должен разрешать этому репозиторию публикацию и чтение. Сборке выдано `packages: write`, выкладке — `packages: read`. Скрипт использует временный каталог конфигурации Docker и удаляет его при выходе. Делать пакет публичным или хранить постоянный токен на сервере для CI не требуется. Секреты приложения остаются в серверном `.env`.
 
-### Secrets (Settings → Environment → Secrets)
+## Ручной запуск
 
-| Name | Value |
-|---|---|
-| `TIMEWEB_SSH_PRIVATE_KEY` | full contents of `~/.ssh/reflic_bot_deploy` |
-| `TIMEWEB_SSH_KNOWN_HOSTS` | the verified `known_hosts` line(s) for the server |
+Откройте Actions → CI/CD reflic_bot → Run workflow, выберите `main`. Оставьте **legacy_project пустым**. Для обычного выпуска он не нужен.
 
-Optional: enable **Required reviewers** on the environment so each production
-deploy needs manual approval — a good safety gate for the first releases.
+Непустой параметр запускает [оператор разового переноса](rename_runtime.py). Он работает с прежней установкой, архивами и контейнерами, проверяет перенесённое приложение и выполняет очистку старого проекта. Не используйте его для повторной выкладки, отката или смены настроек. Перед отдельным переносом проверьте предусловия оператора и план восстановления.
 
-## 4. GHCR package visibility (do this after the first publish)
-
-The build job authenticates to GHCR with the built-in `GITHUB_TOKEN`
-(`packages: write`), so no PAT is needed to **push**. On the first run, GitHub
-creates the package as **private**. The deploy job uses `packages: read` and
-passes its temporary token through SSH stdin. The server authenticates inside
-an isolated Docker configuration directory and removes it when the script exits.
-
-**Optional — make the package public** for anonymous manual pulls (the image
-contains no runtime secrets and the repository is public):
-
-1. Repository → **Packages** → select `reflic_bot`.
-2. **Package settings** → **Change visibility** → **Make public** → confirm.
-
-CI deployment works with either visibility and needs no long-lived registry
-token on the VPS. For a manual private-image deployment, pass a read token via
-stdin and set `GHCR_USERNAME` when invoking `deploy_remote.sh`.
-
-## 5. How the pipeline behaves
-
-| Event | test | build+publish | deploy |
-|---|---|---|---|
-| pull request → main | ✅ | ❌ | ❌ |
-| push → main | ✅ | ✅ | ✅ |
-| `workflow_dispatch` (manual) on main | ✅ | ✅ | ✅ |
-
-A failed `test` stops everything — no image is published and production is
-untouched. Deployment uses the immutable `sha-<full-commit-sha>` tag (never
-`latest`), takes a SQLite backup first, verifies the container reached a running
-state, and automatically rolls back (restoring the previous image and DB
-snapshot) if the new version crashes on startup — while still reporting the run
-as **failed**.
-
-## 6. Trigger the first deployment
-
-1. Merge/push to `main` (or run **Actions → CI/CD → Run workflow**).
-2. Watch the `deploy` job; on success `deploy.env` on the server points at the
-   new SHA tag and the container is running.
-3. If it fails, the run shows `deployment failed` / `rollback …` in the log and
-   the previous version is restored.
+Проверьте все три задания, SHA работающего образа и запуск Telegram polling. Если проверка или сборка завершилась ошибкой, этап выкладки не запускается. Если упала выкладка, отдельно проверьте результат отката на сервере.
