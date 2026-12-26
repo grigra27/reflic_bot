@@ -27,6 +27,7 @@ from app.database.models import User
 from app.database.repositories import UserRepository
 from app.database.session import session_scope
 from app.services import food_service, vitamin_service
+from app.services import notification_service as alerts
 from app.services.checkin_service import has_entry_today
 from app.services.morning_service import get_intent, has_intent_today
 from app.services.time_service import reflection_day, week_start_date
@@ -44,7 +45,7 @@ class ReflectionScheduler:
     async def _morning_job(self, user_pk: int) -> None:
         with session_scope(self._session_factory) as session:
             user = session.get(User, user_pk)
-            if user is None or not user.is_active:
+            if not alerts.allowed(user, "morning"):
                 return
             already_done = has_intent_today(session, user)
             chat_id = user.telegram_user_id
@@ -60,7 +61,7 @@ class ReflectionScheduler:
         never creates FSM state — the buttons carry the target date instead."""
         with session_scope(self._session_factory) as session:
             user = session.get(User, user_pk)
-            if user is None or not user.is_active:
+            if not alerts.allowed(user, "checkin"):
                 return
             already_done = has_entry_today(session, user)
             chat_id = user.telegram_user_id
@@ -76,13 +77,24 @@ class ReflectionScheduler:
     async def _reminder_job(self, user_pk: int) -> None:
         with session_scope(self._session_factory) as session:
             user = session.get(User, user_pk)
-            if user is None or not user.is_active:
+            if not alerts.allowed(user, "reminder"):
                 return
+            day = reflection_day(user.timezone)
             already_done = has_entry_today(session, user)
+            if alerts.has_snoozed(user, day):
+                return
             chat_id = user.telegram_user_id
         if already_done:
             logger.info("Reminder skipped for user %s: entry exists today", user_pk)
             return
+        await notifications.send_reminder(self._bot, chat_id, day)
+
+    async def _snooze_job(self, user_pk: int) -> None:
+        with session_scope(self._session_factory) as session:
+            user = session.get(User, user_pk)
+            if user is None or not alerts.consume_snooze(user) or has_entry_today(session, user):
+                return
+            chat_id = user.telegram_user_id
         await notifications.send_reminder(self._bot, chat_id)
 
     # -- food reflection (v1.3) ---------------------------------------------
@@ -94,7 +106,7 @@ class ReflectionScheduler:
         screens: list[tuple[food_flow.Screen, str]] = []
         with session_scope(self._session_factory) as session:
             user = session.get(User, user_pk)
-            if user is None or not user.is_active:
+            if not alerts.allowed(user, "food_morning"):
                 return
             chat_id = user.telegram_user_id
             today = reflection_day(user.timezone)
@@ -107,7 +119,8 @@ class ReflectionScheduler:
                     (food_flow.checklist(user, prev, yesterday, today, stale=True), "reminder")
                 )
             if not food_service.focus_answered(food_service.get_day(session, user, today)):
-                screens.append((food_flow.focus_prompt(user, today), "morning prompt"))
+                frequent = food_service.frequent_focus(session, user, today)
+                screens.append((food_flow.focus_prompt(user, today, frequent), "morning prompt"))
         if not screens:
             logger.info("Food morning skipped for user %s: nothing open", user_pk)
         for screen, kind in screens:
@@ -116,7 +129,7 @@ class ReflectionScheduler:
     async def _food_evening_job(self, user_pk: int) -> None:
         with session_scope(self._session_factory) as session:
             user = session.get(User, user_pk)
-            if user is None or not user.is_active:
+            if not alerts.allowed(user, "food_evening"):
                 return
             chat_id = user.telegram_user_id
             today = reflection_day(user.timezone)
@@ -134,7 +147,7 @@ class ReflectionScheduler:
     async def _weight_job(self, user_pk: int) -> None:
         with session_scope(self._session_factory) as session:
             user = session.get(User, user_pk)
-            if user is None or not user.is_active:
+            if not alerts.allowed(user, "weight"):
                 return
             chat_id = user.telegram_user_id
             week = week_start_date(reflection_day(user.timezone))
@@ -157,7 +170,7 @@ class ReflectionScheduler:
         job at all (see ``sync_user``)."""
         with session_scope(self._session_factory) as session:
             user = session.get(User, user_pk)
-            if user is None or not user.is_active or not user.vitamin_reminder_enabled:
+            if not alerts.allowed(user, "vitamins"):
                 return
             chat_id = user.telegram_user_id
             target_date = reflection_day(user.timezone)
@@ -168,7 +181,9 @@ class ReflectionScheduler:
         if legacy_answer or all_taken:
             logger.info("Vitamin reminder skipped for user %s: already confirmed today", user_pk)
             return
-        await notifications.send_vitamin_reminder(self._bot, chat_id, target_date, taken_items, items)
+        await notifications.send_vitamin_reminder(
+            self._bot, chat_id, target_date, taken_items, items
+        )
 
     # -- job management -----------------------------------------------------
     def _add_job(
@@ -198,39 +213,45 @@ class ReflectionScheduler:
 
     def sync_user(self, user: User) -> None:
         """(Re)register this user's repeating jobs. Safe to call repeatedly."""
-        self._add_job(user, f"morning:{user.id}", self._morning_job, user.morning_time)
-        self._add_job(user, f"checkin:{user.id}", self._daily_job, user.checkin_time)
-        self._add_job(user, f"reminder:{user.id}", self._reminder_job, user.reminder_time)
-        self._add_job(
-            user, f"food_morning:{user.id}", self._food_morning_job, user.food_morning_time
-        )
-        self._add_job(
-            user, f"food_evening:{user.id}", self._food_evening_job, user.food_evening_time
-        )
-        self._add_job(
-            user, f"weight:{user.id}", self._weight_job, user.weight_time, day_of_week="sun"
-        )
-        # A disabled vitamin reminder removes the job outright — it never wakes
-        # up to a no-op.
-        vitamin_job_id = f"vitamins:{user.id}"
-        if user.vitamin_reminder_enabled:
-            self._add_job(user, vitamin_job_id, self._vitamin_reminder_job,
-                          user.vitamin_reminder_time)
-        else:
-            self._remove_job(vitamin_job_id)
-        logger.info(
-            "Scheduled user %s: morning %s, check-in %s, reminder %s, "
-            "food %s/%s, weight sun %s, vitamins %s (%s), %s",
-            user.id,
-            user.morning_time,
-            user.checkin_time,
-            user.reminder_time,
-            user.food_morning_time,
-            user.food_evening_time,
-            user.weight_time,
-            user.vitamin_reminder_time,
-            "on" if user.vitamin_reminder_enabled else "off",
-            user.timezone,
+        jobs = {
+            "morning": self._morning_job,
+            "checkin": self._daily_job,
+            "reminder": self._reminder_job,
+            "food_morning": self._food_morning_job,
+            "food_evening": self._food_evening_job,
+            "weight": self._weight_job,
+            "vitamins": self._vitamin_reminder_job,
+        }
+        # Keep recurring jobs during a vacation: the handler checks the local
+        # date when fired, so return from vacation needs no separate wakeup.
+        for kind, job in jobs.items():
+            job_id = f"{kind}:{user.id}"
+            if alerts.enabled(user, kind):
+                self._add_job(
+                    user,
+                    job_id,
+                    job,
+                    getattr(user, alerts.TIMES[kind]),
+                    day_of_week="sun" if kind == "weight" else None,
+                )
+            else:
+                self._remove_job(job_id)
+        self.sync_snooze(user)
+
+    def sync_snooze(self, user: User) -> None:
+        job_id = f"snooze:{user.id}"
+        when = alerts.pending(user)
+        if when is None:
+            self._remove_job(job_id)
+            return
+        self._scheduler.add_job(
+            self._snooze_job,
+            trigger="date",
+            run_date=when,
+            id=job_id,
+            kwargs={"user_pk": user.id},
+            replace_existing=True,
+            misfire_grace_time=alerts.GRACE_SECONDS,
         )
 
     def reschedule_user(self, user_pk: int) -> None:

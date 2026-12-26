@@ -20,6 +20,7 @@ from aiogram.types import CallbackQuery, Message
 
 from app.bot import food_flow, keyboards, texts
 from app.bot.deps import AuthorizedFilter, PrivateChatFilter
+from app.bot.review_views import keyboard
 from app.bot.states import WeightStates
 from app.database.models import User
 from app.database.repositories import (
@@ -147,7 +148,10 @@ async def cb_submit(cb: CallbackQuery) -> None:
             day = food_service.submit_day(session, user, target_date)
             today = reflection_day(user.timezone)
             if food_service.violations(day):
-                screen = food_flow.triggers(day, target_date, today)
+                summary = food_flow.summary(day, target_date, today)
+                screen = food_flow.Screen(summary.text, keyboard([
+                    [("Что повлияло?", f"fd:why:{target_date}")]
+                ]))
             else:
                 screen = food_flow.summary(
                     day, target_date, today, streak=_streak(session, user, today)
@@ -157,6 +161,28 @@ async def cb_submit(cb: CallbackQuery) -> None:
         return
     await cb.answer()
     if cb.message is not None:
+        await cb.message.edit_text(screen.text, reply_markup=screen.markup)
+
+
+@router.callback_query(F.data.startswith("fd:why:"))
+async def show_causes(cb: CallbackQuery) -> None:
+    _, target = _parse(cb)
+    runtime = get_runtime()
+    try:
+        if target is None:
+            raise FoodDateError
+        with session_scope(runtime.session_factory) as session:
+            user = authorize(session, runtime.settings, cb.from_user.id)
+            food_service.check_date(user, target)
+            day = food_service.get_day(session, user, target)
+            if not food_service.is_completed(day) or not food_service.violations(day):
+                raise FoodDateError
+            screen = food_flow.triggers(day, target, reflection_day(user.timezone))
+    except FoodDateError as exc:
+        await _refuse(cb, exc)
+        return
+    await cb.answer()
+    if cb.message:
         await cb.message.edit_text(screen.text, reply_markup=screen.markup)
 
 
@@ -197,6 +223,7 @@ async def cb_triggers_done(cb: CallbackQuery) -> None:
         await cb.message.edit_text(screen.text)
 
 
+@router.callback_query(F.data.startswith("fd:fill:"))
 @router.callback_query(F.data.startswith("fd:open:"))
 async def cb_open(cb: CallbackQuery) -> None:
     """/food → fill or edit: an explicit edit reopens a submitted day."""
@@ -210,9 +237,13 @@ async def cb_open(cb: CallbackQuery) -> None:
             user = authorize(session, runtime.settings, cb.from_user.id)
             food_service.check_date(user, target_date)
             day = food_service.get_day(session, user, target_date)
-            if food_service.is_completed(day):
-                day = food_service.reopen_day(session, user, target_date)
-            screen = food_flow.checklist(user, day, target_date, reflection_day(user.timezone))
+            today = reflection_day(user.timezone)
+            if food_service.is_completed(day) and (cb.data or "").startswith("fd:fill:"):
+                screen = food_flow.summary(day, target_date, today)
+            else:
+                if food_service.is_completed(day):
+                    day = food_service.reopen_day(session, user, target_date)
+                screen = food_flow.checklist(user, day, target_date, today)
     except FoodDateError as exc:
         await _refuse(cb, exc)
         return
@@ -275,10 +306,9 @@ async def cb_food_stats(cb: CallbackQuery) -> None:
     if cb.message is not None:
         try:
             await cb.message.edit_text(text, reply_markup=markup)
-        except TelegramBadRequest:
-            # Re-tapping the active period leaves the message unchanged, which
-            # Telegram reports as an error; there is nothing to update.
-            pass
+        except TelegramBadRequest as exc:
+            if "message is not modified" not in str(exc).lower():
+                raise
 
 
 # --------------------------------------------------------------------------

@@ -307,7 +307,11 @@ async def test_checklist_toggle_submit_and_triggers(app_runtime, session_factory
     await food.cb_toggle(cb(f"fd:t:no_chips:{day}"))
     submit = cb(f"fd:ok:{day}")
     await food.cb_submit(submit)
-    assert texts.FOOD_TRIGGERS_QUESTION in submit.message.edits[-1]
+    assert texts.FOOD_TRIGGERS_QUESTION not in submit.message.edits[-1]
+    assert submit.message.edit_markups[-1].inline_keyboard[0][0].callback_data == f"fd:why:{day}"
+    why = cb(f"fd:why:{day}")
+    await food.show_causes(why)
+    assert texts.FOOD_TRIGGERS_QUESTION in why.message.edits[-1]
     assert "❌ Без чипсов" in submit.message.edits[-1]
 
     await food.cb_trigger(cb(f"fd:g:boredom:{day}"))

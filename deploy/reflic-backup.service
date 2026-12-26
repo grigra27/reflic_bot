@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily verified SQLite snapshot for Reflic Bot
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/reflic_bot
+ExecStart=/usr/bin/python3 /opt/reflic_bot/daily_backup.py
+UMask=0077
+TimeoutStartSec=5min

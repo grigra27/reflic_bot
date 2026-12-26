@@ -23,16 +23,22 @@ logger = logging.getLogger("app.main")
 
 COMMANDS = [
     BotCommand(command="start", description="Начать"),
+    BotCommand(command="today", description="Сегодня и быстрые отметки"),
+    BotCommand(command="record", description="Записать или исправить"),
     BotCommand(command="morning", description="Фокус дня"),
     BotCommand(command="checkin", description="Итоги дня"),
-    BotCommand(command="today", description="Сегодняшний снимок"),
+    BotCommand(command="sleep", description="Сон и качество отдыха"),
+    BotCommand(command="habits", description="Личные привычки"),
+    BotCommand(command="vitamins", description="Витамины и календарь"),
+    BotCommand(command="patterns", description="Закономерности за 30 или 90 дней"),
+    BotCommand(command="month", description="Обзор месяца"),
     BotCommand(command="week", description="Неделя и ИИ-обзор"),
     BotCommand(command="history", description="История дней и недель"),
     BotCommand(command="day", description="День по дате: /day ГГГГ-ММ-ДД"),
     BotCommand(command="food", description="Питание"),
     BotCommand(command="weight", description="Записать вес"),
     BotCommand(command="stats", description="Статистика"),
-    BotCommand(command="export", description="Экспорт CSV"),
+    BotCommand(command="export", description="CSV и полный архив"),
     BotCommand(command="settings", description="Настройки"),
     BotCommand(command="help", description="Справка"),
 ]
@@ -93,7 +99,7 @@ async def run() -> None:
     dp.shutdown.register(_on_shutdown)
 
     try:
-        await bot.delete_webhook(drop_pending_updates=True)
+        await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot)
     finally:
         await bot.session.close()

@@ -19,10 +19,12 @@ from aiogram.types import CallbackQuery, Message
 
 from app.bot import evening_flow, keyboards, texts
 from app.bot.deps import AuthorizedFilter, PrivateChatFilter
+from app.bot.handlers.home import dashboard
+from app.bot.review_views import keyboard
 from app.bot.states import CheckinStates
 from app.database.session import session_scope
 from app.runtime import get_runtime
-from app.services import checkin_service, morning_service, weekly_service
+from app.services import checkin_service, habit_service, morning_service, weekly_service
 from app.services.auth_service import authorize
 from app.services.time_service import reflection_day, week_start_date
 
@@ -145,7 +147,6 @@ async def menu_checkin(message: Message, state: FSMContext) -> None:
     await _handle_checkin_request(message, state, telegram_user_id=message.from_user.id)
 
 
-@router.message(F.text == keyboards.reply.BTN_TODAY)
 async def menu_today(message: Message) -> None:
     await _show_today(message, message.from_user.id)
 
@@ -423,6 +424,10 @@ async def _finalize(
                 reflection_text=reflection_text,
                 entry_date=entry_date,
             )
+            pending = sum(
+                h.is_active and mark is None
+                for h, mark in habit_service.day_habits(session, user, entry_date)
+            ) if entry_date == reflection_day(user.timezone) else 0
             # Weekly semantics follow the day the entry was actually saved to
             # (v1.1.1): a Sunday flow finalized after the Monday 05:00 rollover
             # still gets the Sunday offer.
@@ -446,13 +451,13 @@ async def _finalize(
     if target is None:
         return
     done = texts.done_message(entry.day_score, entry.mood_score, entry.energy_score)
+    next_step = keyboard([[(f"🌱 Осталось привычек · {pending}", f"ha:home:{entry_date}")]]) if pending else None
     if edit_target:
-        # Callback flow: the target is the bot's own message and can be edited.
-        await target.edit_text(done)
+        await target.edit_text(done, reply_markup=next_step)
     else:
         # Text flow: the target is the user's message — the Telegram API
         # cannot edit it, so the confirmation goes out as a new message.
-        await target.answer(done)
+        await target.answer(done, reply_markup=next_step or keyboards.reply.main_menu())
     if offer_weekly:
         await target.answer(
             texts.WEEKLY_OFFER,
@@ -465,7 +470,7 @@ async def _finalize(
 # --------------------------------------------------------------------------
 # /today — unified morning + evening snapshot
 # --------------------------------------------------------------------------
-async def _show_today(message: Message, telegram_user_id: int) -> None:
+async def _show_today(message: Message, telegram_user_id: int, *, edit: bool = False) -> None:
     runtime = get_runtime()
     with session_scope(runtime.session_factory) as session:
         user = authorize(session, runtime.settings, telegram_user_id)
@@ -476,29 +481,9 @@ async def _show_today(message: Message, telegram_user_id: int) -> None:
         intent = morning_service.get_intent(session, user, intention_date=day)
         lock = morning_service.get_lock(session, user, intention_date=day)
 
-    # The morning action follows the same rule that protects the record, so a
-    # button here can never promise an edit the service would refuse: nothing
-    # at all once the morning is locked or its day already has an evening.
-    if lock is not None:
-        morning_action: keyboards.MorningAction | None = None
-    elif intent is not None:
-        morning_action = keyboards.MorningAction.EDIT
-    else:
-        morning_action = keyboards.MorningAction.CREATE
-
-    await message.answer(
-        texts.today_message(
-            day,
-            entry.day_score if entry else None,
-            entry.mood_score if entry else None,
-            entry.energy_score if entry else None,
-            entry.reflection_text if entry else None,
-            intent,
-        ),
-        reply_markup=keyboards.today_actions_keyboard(
-            morning_action=morning_action, has_evening=entry is not None
-        ),
-    )
+        text, markup = dashboard(session, user, day, intent, entry, lock)
+    send = message.edit_text if edit else message.answer
+    await send(text, reply_markup=markup)
 
 
 @router.message(Command("today"))

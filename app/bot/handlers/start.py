@@ -44,7 +44,7 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
 
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
-    await message.answer(texts.HELP)
+    await message.answer(texts.HELP, reply_markup=keyboards.reply.main_menu())
 
 
 # --------------------------------------------------------------------------

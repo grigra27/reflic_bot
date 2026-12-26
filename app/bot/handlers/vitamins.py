@@ -76,7 +76,7 @@ async def cb_confirm_item(cb: CallbackQuery) -> None:
             # Identity from cb.from_user: the reminder message was sent by the bot.
             user = authorize(session, runtime.settings, cb.from_user.id)
             # This item is stored at once; the checklist is an acknowledgement, not
-            # a draft, so there is no "submit" and nothing to undo.
+            # a draft. Explicit corrections are handled separately by /vitamins.
             vitamin_service.mark_item_taken(session, user, target_date, item_code)
             taken = vitamin_service.get_taken_items(session, user, target_date)
             items = vitamin_service.active_items(user)

@@ -62,6 +62,15 @@ def _view(telegram_id: int, kind: str, value: str | None):
             elif w["summary"]["completed"] < 3:
                 text += "\nДля ИИ-обзора нужны хотя бы три дневных итога."
             return text, week_keyboard(w, ai_enabled=ai_review_service.enabled(runtime.settings))
+        if kind == "dates":
+            start = date.fromisoformat(value)
+            w = review_service.week(session, user, start, today=today)
+            rows = []
+            for d in w["days"]:
+                label = f"{d['scores']['day']}/5" if d["scores"] else "без оценки"
+                rows.append([(f"{date_label(d['date'])} · {label}", f"rv:d:{d['date']}")])
+            rows.append([("‹ К неделе", f"rv:w:{start}")])
+            return "📅 Выбери день", keyboard(rows)
         if kind == "d":
             d = date.fromisoformat(value) if value else today
             # Empty days at the start of the earliest week are still browsable.

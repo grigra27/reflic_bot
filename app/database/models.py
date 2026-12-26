@@ -75,6 +75,8 @@ class User(Base):
     vitamin_reminder_time: Mapped[str] = mapped_column(
         String(5), default="22:00", nullable=False
     )
+    notification_preferences: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    active_experiment: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     vitamin_catalog: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
     vitamin_reminder_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -323,3 +325,54 @@ class VitaminIntake(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     user: Mapped[User] = relationship(back_populates="vitamin_intakes")
+
+
+class Habit(Base):
+    """A personal habit. Archiving keeps all existing day marks."""
+
+    __tablename__ = "habits"
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_habit_user_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(40))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class HabitLog(Base):
+    """An explicit yes/no. A missing row is an unanswered question."""
+
+    __tablename__ = "habit_logs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "habit_date", "habit_id", name="uq_habit_log_user_day_habit"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    habit_id: Mapped[int] = mapped_column(ForeignKey("habits.id", ondelete="CASCADE"))
+    habit_date: Mapped[date] = mapped_column(Date)
+    done: Mapped[bool] = mapped_column(Boolean)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class SleepLog(Base):
+    """Duration and subjective quality, saved together for the day of waking."""
+
+    __tablename__ = "sleep_logs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "sleep_date", name="uq_sleep_log_user_date"),
+        CheckConstraint("minutes BETWEEN 1 AND 1440", name="ck_sleep_minutes"),
+        CheckConstraint("quality BETWEEN 1 AND 5", name="ck_sleep_quality"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    sleep_date: Mapped[date] = mapped_column(Date)
+    minutes: Mapped[int] = mapped_column(Integer)
+    quality: Mapped[int] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )

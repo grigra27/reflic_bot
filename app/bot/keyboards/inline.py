@@ -162,8 +162,8 @@ def weekly_offer_keyboard(week_start: date | None = None) -> InlineKeyboardMarku
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="Да", callback_data=start_cb),
-                InlineKeyboardButton(text="Не сейчас", callback_data="wk:no"),
+                InlineKeyboardButton(text="📊 Сводка", callback_data=f"rv:w:{week_start}" if week_start else "home:reviews"),
+                InlineKeyboardButton(text="✍️ Мой итог", callback_data=start_cb),
             ]
         ]
     )
@@ -190,36 +190,19 @@ def export_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="Текущий год", callback_data="ex:year"),
                 InlineKeyboardButton(text="Всё время", callback_data="ex:all"),
             ],
+            [InlineKeyboardButton(text="🗂 Полный архив · ZIP", callback_data="ex:full")],
         ]
     )
 
 
-def settings_keyboard(vitamin_enabled: bool) -> InlineKeyboardMarkup:
+def settings_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="☀️ Утренний фокус", callback_data="se:morning"),
-                InlineKeyboardButton(text="🌙 Время вопроса", callback_data="se:checkin"),
-            ],
-            [
-                InlineKeyboardButton(text="🔔 Напоминание", callback_data="se:reminder"),
+                InlineKeyboardButton(text="🔔 Уведомления", callback_data="nt:home"),
                 InlineKeyboardButton(text="🌍 Часовой пояс", callback_data="se:tz"),
             ],
-            [
-                InlineKeyboardButton(text="🍽 Утро: еда", callback_data="se:fdm"),
-                InlineKeyboardButton(text="🍽 Вечер: еда", callback_data="se:fde"),
-            ],
-            [
-                InlineKeyboardButton(text="⚖️ Время веса", callback_data="se:wt"),
-                InlineKeyboardButton(text="📋 Правила питания", callback_data="se:fr"),
-            ],
-            [
-                InlineKeyboardButton(text="💊 Время витаминов", callback_data="se:vt"),
-                InlineKeyboardButton(
-                    text="💊 Витамины: вкл" if vitamin_enabled else "💊 Витамины: выкл",
-                    callback_data="se:vto",
-                ),
-            ],
+            [InlineKeyboardButton(text="📋 Правила питания", callback_data="se:fr")],
             [InlineKeyboardButton(text="✏️ Изменить список витаминов", callback_data="vc:list")],
         ]
     )
@@ -244,18 +227,34 @@ def food_checklist_keyboard(
     rules: list[str], broken: list[str], focus: str | None, target_date: date
 ) -> InlineKeyboardMarkup:
     day = target_date.isoformat()
+    # Keep long rules legible. The morning focus stays first.
     rows = []
+    compact = {
+        "no_late_eating": "Без еды за 3 ч до сна",
+        "no_sugary_drinks": "Без сладких напитков",
+        "no_after_20": "Без еды с 20:00",
+    }
+    pair = []
     for code in rules:
         mark = "❌" if code in broken else "✅"
         prefix = "🎯 " if code == focus else ""
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=f"{mark} {prefix}{texts.food_rule_label(code)}",
-                    callback_data=f"fd:t:{code}:{day}",
-                )
-            ]
+        label = compact.get(code, texts.food_rule_label(code))
+        button = InlineKeyboardButton(
+            text=f"{mark} {prefix}{label}",
+            callback_data=f"fd:t:{code}:{day}",
         )
+        if prefix or len(label) > 16:
+            if pair:
+                rows.append(pair)
+                pair = []
+            rows.append([button])
+        else:
+            pair.append(button)
+            if len(pair) == 2:
+                rows.append(pair)
+                pair = []
+    if pair:
+        rows.append(pair)
     submit = f"Готово (нарушений: {len(broken)})" if broken else "✅ Всё соблюдал"
     rows.append([InlineKeyboardButton(text=submit, callback_data=f"fd:ok:{day}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -283,10 +282,11 @@ def food_status_keyboard(
     first: list[InlineKeyboardButton] = []
     if can_set_focus:
         first.append(InlineKeyboardButton(text="🎯 Фокус", callback_data=f"fd:focus:{day}"))
+    action = "open" if completed else "fill"
     first.append(
         InlineKeyboardButton(
             text="✏️ Изменить итог" if completed else "📝 Заполнить итог",
-            callback_data=f"fd:open:{day}",
+            callback_data=f"fd:{action}:{day}",
         )
     )
 

@@ -37,24 +37,33 @@ NOT_PRIVATE = "Этот бот является приватным."
 GENERAL_ERROR = "Что-то пошло не так. Попробуй ещё раз чуть позже."
 
 START = (
-    "👋 Добро пожаловать.\n\n"
-    "Утром зафиксируем главный фокус дня, вечером — коротко подведём итог."
+    "👋 <b>Твой дневник</b>\n\n"
+    "📅 Сегодня — планы, отметки и одно наблюдение.\n"
+    "✍️ Записи — добавь сон, привычку или итог дня.\n"
+    "📊 Обзоры — от истории до закономерностей.\n"
+    "⚙️ Настройки — выбери, о чём и когда напоминать."
 )
 
 HELP = (
-    "<b>Что умеет бот</b>\n\n"
-    "/morning — записать или изменить фокус дня\n"
-    "/checkin — заполнить сегодняшний итог\n"
-    "/today — посмотреть сегодняшний снимок\n"
-    "/week — обзор недели и анализ Groq по кнопке\n"
-    "/history — история дней и недель\n"
-    "/day ГГГГ-ММ-ДД — открыть день по дате\n"
-    "/food — питание: итог дня и статистика\n"
-    "/weight — записать вес за неделю\n"
-    "/stats — статистика\n"
-    "/export — выгрузить данные\n"
-    "/settings — настройки"
+    "<b>Каждый день</b>\n"
+    "/today — что уже записано и что осталось\n"
+    "/record — быстрый ввод и исправления\n"
+    "/morning и /checkin — фокус и итоги дня\n"
+    "/sleep и /habits — сон и привычки\n"
+    "/food и /weight — питание и вес\n"
+    "/vitamins — отметки и календарь витаминов\n\n"
+    "<b>Обзоры</b>\n"
+    "/patterns — что совпадало за 30 или 90 дней\n"
+    "/week — неделя и ИИ-обзор по запросу\n"
+    "/month — обзор месяца\n"
+    "/stats — статистика оценок\n"
+    "/history и /day — записи по датам\n\n"
+    "/settings — время, пауза, правила и витамины\n"
+    "/export — CSV или полный архив\n"
+    "/start — вернуться в меню и сбросить форму"
 )
+EXPORT_PROMPT = "Выбери период для CSV или скачай весь дневник с недельными текстами и сохранёнными ИИ-обзорами."
+
 
 # --- Morning intention flow (v1.1) -------------------------------------------
 MORNING_PROMPT = "☀️ <b>Доброе утро</b>\n\nЗафиксируем главный фокус дня?"
@@ -235,12 +244,17 @@ def today_message(
     """Unified daily snapshot: morning block (with any evening outcomes
     already recorded against it) + evening block, each with a neutral empty
     state. Supports all four morning/evening existence combinations."""
-    lines = [f"📅 <b>{ru_date(entry_day)}</b>", "", "☀️ <b>Утро</b>", ""]
+    lines = [f"📅 <b>{ru_date(entry_day)}</b>", "", "☀️ <b>Утро</b>"]
     if intent is not None:
-        lines += _result_lines(intent)
+        def preview(value):
+            return value[:180] + "…" if value and len(value) > 180 else value
+        lines += intention_lines(
+            preview(intent.main_intention), preview(intent.secondary_intention),
+            main_outcome=intent.main_outcome, secondary_outcome=intent.secondary_outcome,
+        )
     else:
         lines.append(MORNING_RECORDED_EMPTY)
-    lines += ["", "🌙 <b>Итоги</b>", ""]
+    lines += ["", "🌙 <b>Итоги</b>"]
     if day is None or mood is None or energy is None:
         lines.append(EVENING_MISSING)
         return "\n".join(lines)
@@ -252,7 +266,7 @@ def today_message(
     if reflection:
         # User text is untrusted: messages are sent with ParseMode.HTML, so
         # escape it; the app's own markup above stays literal.
-        lines += ["", f"💬 {html.escape(reflection)}"]
+        lines += ["", "💬 " + html.escape(reflection[:300]) + ("…  /day" if len(reflection) > 300 else "")]
     return "\n".join(lines)
 
 
@@ -276,7 +290,7 @@ VITAMIN_INVALID = "Эта кнопка больше не актуальна."
 VITAMIN_TAKEN = "✅ Витамины приняты."
 
 # --- Weekly ------------------------------------------------------------------
-WEEKLY_OFFER = "📖 Хочешь коротко подвести итог недели?"
+WEEKLY_OFFER = "📖 Неделя в цифрах уже готова. Можно посмотреть сводку или добавить свой итог."
 WEEKLY_Q1 = "<b>Что было лучшим событием этой недели?</b>"
 WEEKLY_Q2 = "<b>Что больше всего отнимало силы?</b>"
 WEEKLY_Q3 = "<b>Чего хотелось бы больше на следующей неделе?</b>"

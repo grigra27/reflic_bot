@@ -1,0 +1,10 @@
+[Unit]
+Description=Schedule the Reflic Bot daily SQLite snapshot
+
+[Timer]
+OnCalendar=*-*-* 01:20:00 UTC
+Persistent=true
+Unit=reflic-backup.service
+
+[Install]
+WantedBy=timers.target

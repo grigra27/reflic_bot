@@ -23,7 +23,13 @@ class Screen:
     markup: InlineKeyboardMarkup | None = None
 
 
-def focus_prompt(user: User, target_date: date) -> Screen:
+def focus_prompt(user: User, target_date: date, frequent: list[str] | None = None) -> Screen:
+    if frequent:
+        from app.bot.review_views import keyboard
+        rows = [[(texts.food_rule_label(code), f"fd:f:{code}:{target_date}")] for code in frequent]
+        rows.append([("Все правила", f"fd:focus:{target_date}"),
+                     (texts.FOOD_NO_FOCUS, f"fd:f:none:{target_date}")])
+        return Screen(texts.FOOD_MORNING_PROMPT + "\nЧаще всего за месяц ты выбирал эти правила.", keyboard(rows))
     return Screen(
         texts.FOOD_MORNING_PROMPT,
         keyboards.food_focus_keyboard(food_service.active_rules(user), target_date),

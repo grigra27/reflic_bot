@@ -16,6 +16,7 @@ from datetime import date
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
+from aiogram.types import InlineKeyboardButton
 
 from app.bot import evening_flow, food_flow, keyboards, texts
 from app.database.models import MorningIntent
@@ -55,9 +56,14 @@ async def send_checkin_prompt(
         logger.exception("Failed to send check-in prompt to chat %s", chat_id)
 
 
-async def send_reminder(bot: Bot, chat_id: int) -> None:
+async def send_reminder(bot: Bot, chat_id: int, day: date | None = None) -> None:
+    markup = keyboards.reminder_keyboard()
+    if day is not None:
+        markup.inline_keyboard[0].append(
+            InlineKeyboardButton(text="⏰ Через 30 мин", callback_data=f"nt:later:{day}")
+        )
     try:
-        await bot.send_message(chat_id, texts.REMINDER, reply_markup=keyboards.reminder_keyboard())
+        await bot.send_message(chat_id, texts.REMINDER, reply_markup=markup)
         logger.info("Sent reminder to chat %s", chat_id)
     except TelegramAPIError:
         logger.exception("Failed to send reminder to chat %s", chat_id)
@@ -84,7 +90,10 @@ async def send_weight_prompt(bot: Bot, chat_id: int) -> None:
 
 # --- Vitamins (v1.3.1 reminder, v1.3.2 ack, v1.3.3 granular checklist) ---------
 async def send_vitamin_reminder(
-    bot: Bot, chat_id: int, target_date: date, taken_items: list[str],
+    bot: Bot,
+    chat_id: int,
+    target_date: date,
+    taken_items: list[str],
     items: tuple[tuple[str, str], ...] = VITAMIN_ITEMS,
 ) -> None:
     """The daily question with one dated button per item: no FSM, no DB writes.

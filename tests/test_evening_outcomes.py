@@ -713,7 +713,7 @@ async def test_morning_texts_are_never_rewritten_by_an_outcome_tap(
 async def today_buttons(tg_id: int = ME) -> list[str]:
     view = logged_user_message(tg_id, "/today")
     await daily.cmd_today(view)
-    return [b.text for row in view.markups[-1].inline_keyboard for b in row]
+    return [b.text for b in view.markups[-1].inline_keyboard[0]]
 
 
 async def test_today_offers_the_morning_edit_only_until_an_outcome_exists(

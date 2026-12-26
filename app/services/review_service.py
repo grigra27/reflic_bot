@@ -11,7 +11,10 @@ from sqlalchemy.orm import Session
 from app.database.models import (
     DailyEntry,
     FoodDay,
+    Habit,
+    HabitLog,
     MorningIntent,
+    SleepLog,
     User,
     VitaminIntake,
     VitaminLog,
@@ -33,6 +36,8 @@ def earliest_date(session: Session, user: User, today: date) -> date:
         (DailyEntry, DailyEntry.entry_date),
         (MorningIntent, MorningIntent.intention_date),
         (FoodDay, FoodDay.food_date),
+        (HabitLog, HabitLog.habit_date),
+        (SleepLog, SleepLog.sleep_date),
         (WeeklyReflection, WeeklyReflection.week_start_date),
         (VitaminIntake, VitaminIntake.vitamin_date),
         (VitaminLog, VitaminLog.vitamin_date),
@@ -85,6 +90,20 @@ def days(session: Session, user: User, start: date, end: date) -> list[dict]:
             )
         )
     }
+    sleep = {
+        row.sleep_date: (row.minutes, row.quality)
+        for row in session.scalars(select(SleepLog).where(
+            SleepLog.user_id == user.id, SleepLog.sleep_date.between(start, end)
+        ))
+    }
+    habits = {}
+    for day, name, done in session.execute(
+        select(HabitLog.habit_date, Habit.name, HabitLog.done)
+        .join(Habit, Habit.id == HabitLog.habit_id)
+        .where(HabitLog.user_id == user.id, Habit.user_id == user.id,
+               HabitLog.habit_date.between(start, end)).order_by(Habit.id)
+    ):
+        habits.setdefault(day, []).append((name, done))
     result = []
     for offset in range((end - start).days + 1):
         d = start + timedelta(days=offset)
@@ -117,6 +136,8 @@ def days(session: Session, user: User, start: date, end: date) -> list[dict]:
                 "vitamins": sorted(vitamins.get(d, [])),
                 "legacy_vitamins": d in legacy,
                 "weight": weights.get(d),
+                "sleep": sleep.get(d),
+                "habits": habits.get(d, []),
             }
         )
     return result
@@ -130,6 +151,8 @@ def has_data(day: dict) -> bool:
         or day["vitamins"]
         or day["legacy_vitamins"]
         or day["weight"] is not None
+        or day.get("sleep")
+        or day.get("habits")
     )
 
 

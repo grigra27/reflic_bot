@@ -24,11 +24,12 @@ from aiogram.types import CallbackQuery, Message
 
 from app.bot import keyboards, texts
 from app.bot.deps import AuthorizedFilter, PrivateChatFilter
+from app.bot.review_views import keyboard
 from app.bot.states import MorningStates
 from app.database.models import MorningIntent
 from app.database.session import session_scope
 from app.runtime import get_runtime
-from app.services import morning_service
+from app.services import habit_service, morning_service
 from app.services.auth_service import authorize
 from app.services.morning_service import (
     MorningLock,
@@ -208,6 +209,8 @@ async def _finish_secondary(
             intent = morning_service.set_secondary(
                 session, user, text, intention_date=_target_date_from_state(data, user)
             )
+            missing_sleep = (intent.intention_date == reflection_day(user.timezone)
+                             and not habit_service.get_sleep(session, user, intent.intention_date))
     except MorningLockedError as exc:
         await state.clear()
         await target.answer(
@@ -226,8 +229,11 @@ async def _finish_secondary(
     done = texts.morning_done_message(intent.main_intention, intent.secondary_intention)
     if edit_target:
         # Callback flow: the target is the bot's own message and can be edited.
-        await target.edit_text(done)
+        markup = keyboard([[("🌙 Записать сон", f"ha:sleep:{intent.intention_date}")]]) if missing_sleep else None
+        await target.edit_text(done, reply_markup=markup)
     else:
         # Text flow: the target is the user's message — Telegram forbids
         # editing it, so the confirmation goes out as a new message.
-        await target.answer(done)
+        if missing_sleep:
+            done += "\n\n🌙 Записать сон — /sleep"
+        await target.answer(done, reply_markup=keyboards.reply.main_menu())

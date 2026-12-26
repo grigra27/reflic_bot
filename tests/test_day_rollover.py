@@ -375,7 +375,8 @@ async def test_weekly_offer_follows_frozen_entry_date(
     assert texts.WEEKLY_OFFER in recorder.answers
     keyboard = recorder.markups[-1]
     assert keyboard is not None
-    assert keyboard.inline_keyboard[0][0].callback_data == "wk:start:2026-09-14"
+    assert keyboard.inline_keyboard[0][0].callback_data == "rv:w:2026-09-14"
+    assert keyboard.inline_keyboard[0][1].callback_data == "wk:start:2026-09-14"
 
 
 # --------------------------------------------------------------------------

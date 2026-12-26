@@ -13,11 +13,15 @@ from app.bot.handlers import (
     daily,
     export,
     food,
+    habits,
+    home,
+    insights,
     morning,
     review,
     settings,
     start,
     stats,
+    vitamin_history,
     vitamins,
     weekly,
 )
@@ -28,6 +32,10 @@ def build_root_router() -> Router:
     root.include_router(start.router)
     # Read-only browsing must also work during a diary FSM, before text answers.
     root.include_router(review.router)
+    # Intercept persistent reply buttons before any free-text state.
+    root.include_router(home.router)
+    root.include_router(insights.router)
+    root.include_router(habits.router)
     root.include_router(morning.router)
     root.include_router(daily.router)
     root.include_router(stats.router)
@@ -37,7 +45,8 @@ def build_root_router() -> Router:
     # After every FSM-driven router: its bare-number weight handler only
     # matches outside any flow.
     root.include_router(food.router)
-    # Callback-only: its "vit:item:" / "vit:yes:" prefixes match nothing else.
+    # Corrections and scheduled reminders use distinct callback prefixes.
+    root.include_router(vitamin_history.router)
     root.include_router(vitamins.router)
     # Last: only matches users who failed the allow-list filter above.
     root.include_router(start.unauthorized_router)

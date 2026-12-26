@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reflic_bot"
-version = "1.4.1"
-description = "Private Telegram reflection diary with weekly reviews and Groq analysis"
+version = "1.5.0"
+description = "Personal Telegram diary with habits, sleep, local comparisons and optional Groq reviews"
 requires-python = ">=3.12"
 dependencies = [
     "aiogram>=3.13,<4.0",

@@ -7,6 +7,7 @@ from aiogram.types import InlineKeyboardMarkup
 
 from app.bot import texts
 from app.services import review_service
+from app.services.habit_service import duration_text
 
 OUTCOMES = {
     "done": "✅ выполнено",
@@ -92,6 +93,13 @@ def week_text(w: dict) -> str:
     for code, (kept, total) in sorted(s["food_rules"].items(), key=lambda p: p[1][0] / p[1][1])[:3]:
         lines.append(f"• {texts.food_rule_label(code)}: {kept}/{total}")
     lines.append(f"💊 Дней с отметкой: {s['vitamin_confirmed_days']} (нет отметки ≠ не принимал)")
+    sleep = [d["sleep"] for d in w["days"] if d.get("sleep")]
+    if sleep:
+        avg_minutes = round(sum(minutes for minutes, _ in sleep) / len(sleep))
+        lines.append(f"🌙 Сон · в среднем {duration_text(avg_minutes)} за {len(sleep)} дн.")
+    habits = [done for d in w["days"] for _,done in d.get("habits",[])]
+    if habits:
+        lines.append(f"🌱 Привычки · выполнено {sum(habits)} из {len(habits)} отметок")
     if w["reflection"]:
         lines += ["", "📖 Твой итог недели"]
         for key, label in (
@@ -121,19 +129,11 @@ def week_keyboard(w: dict, *, ai_enabled: bool) -> InlineKeyboardMarkup:
         if ai_enabled and w["summary"]["completed"] >= 3
         else []
     )
-    rows += [[("✍️ Изменить итог" if w["reflection"] else "✍️ Подвести итог", f"wk:start:{start}")]]
     rows += [
-        [
-            (
-                date_label(d["date"])[:5]
-                + (f" · {d['scores']['day']}/5" if d["scores"] else " · —"),
-                f"rv:d:{d['date']}",
-            )
-            for d in w["days"][i : i + 4]
-        ]
-        for i in range(0, len(w["days"]), 4)
+        [("📅 Дни недели", f"rv:dates:{start}"),
+         ("✍️ Изменить итог" if w["reflection"] else "✍️ Мой итог", f"wk:start:{start}")],
+        nav, [("‹ Обзоры", "home:reviews")],
     ]
-    rows += [nav, [("📖 История недель", "rv:weeks:0"), ("📅 История дней", "rv:days:0")]]
     return keyboard(rows)
 
 
@@ -170,6 +170,11 @@ def day_text(d: dict) -> str:
         ]
     elif d["legacy_vitamins"]:
         lines += ["", "💊 Старая общая отметка о витаминах (без детализации)."]
+    if sleep := d.get("sleep"):
+        lines += ["", f"🌙 Сон · {duration_text(sleep[0])} · качество {sleep[1]}/5"]
+    if habits := d.get("habits"):
+        lines += ["", "🌱 Привычки"]
+        lines.extend(f"{'✅' if done else '➖'} {name}" for name, done in habits)
     if d["weight"] is not None:
         lines += ["", f"⚖️ Записан вес: {d['weight']:g} кг"]
     return "\n".join(lines)

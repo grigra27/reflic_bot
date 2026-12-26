@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
@@ -94,4 +95,8 @@ async def cb_stats(cb: CallbackQuery) -> None:
     text, kb = await _build_stats(cb, period)
     await cb.answer()
     if cb.message:
-        await cb.message.edit_text(text, reply_markup=kb)
+        try:
+            await cb.message.edit_text(text, reply_markup=kb)
+        except TelegramBadRequest as exc:
+            if "message is not modified" not in str(exc).lower():
+                raise

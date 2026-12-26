@@ -345,20 +345,20 @@ def test_vitamin_settings_block_renders_both_states() -> None:
     assert "💊 Время напоминания: 22:00" in off
 
 
-def test_settings_keyboard_vitamin_buttons() -> None:
-    buttons = {
-        b.callback_data: b.text
-        for row in keyboards.settings_keyboard(True).inline_keyboard
-        for b in row
-    }
-    assert buttons["se:vt"] == "💊 Время витаминов"
-    assert buttons["se:vto"] == "💊 Витамины: вкл"
-    off = {
-        b.callback_data: b.text
-        for row in keyboards.settings_keyboard(False).inline_keyboard
-        for b in row
-    }
-    assert off["se:vto"] == "💊 Витамины: выкл"
+def test_settings_keyboard_vitamin_buttons(user) -> None:
+    from app.bot import notification_views
+
+    def actions(markup):
+        return {b.callback_data: b.text for row in markup.inline_keyboard for b in row}
+
+    home = actions(keyboards.settings_keyboard())
+    assert {"nt:home", "vc:list"} <= home.keys()
+    assert "nt:show:vitamins" in actions(notification_views.schedule(user)[1])
+    detail = actions(notification_views.detail(user, "vitamins")[1])
+    assert detail["se:vt"] == "🕒 Изменить время"
+    assert detail["nt:off:vitamins"] == "Выключить"
+    user.vitamin_reminder_enabled = False
+    assert actions(notification_views.detail(user, "vitamins")[1])["nt:on:vitamins"] == "Включить"
 
 
 # --------------------------------------------------------------------------

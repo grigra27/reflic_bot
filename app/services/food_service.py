@@ -126,6 +126,18 @@ def set_rule_enabled(session: Session, user: User, code: str, enabled: bool) -> 
     return active_rules(user)
 
 
+def frequent_focus(session: Session, user: User, today: date) -> list[str]:
+    """Rank enabled choices by personal frequency, with recency breaking ties."""
+    from collections import Counter
+
+    days = FoodDayRepository(session).list_in_range(user.id, today - timedelta(days=30), today - timedelta(days=1))
+    enabled = active_rules(user)
+    counts = Counter(day.focus_rule for day in reversed(days) if day.focus_rule in enabled)
+    if sum(counts.values()) < 4 or len(enabled) <= 4:
+        return []
+    return [code for code, _ in counts.most_common(3)]
+
+
 def ordered_rules(user: User, focus: str | None) -> list[str]:
     """Active rules with the day's focus first (if it is still active)."""
     rules = active_rules(user)

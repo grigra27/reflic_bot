@@ -1,4 +1,4 @@
-"""CSV export (baseline sections 23-24, v1.1 unified contract, v1.2 outcomes).
+"""Scope-limited CSV and an all-time personal archive built in memory.
 
 One row = one calendar date, unioning that user's MorningIntent and DailyEntry
 rows: morning-only, evening-only and both-date rows all appear, with empty
@@ -16,18 +16,35 @@ from __future__ import annotations
 
 import csv
 import io
+import json
+from collections.abc import Iterable
 from datetime import date, timedelta
+from zipfile import ZIP_DEFLATED, ZipFile
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.database.models import DailyEntry, FoodDay, MorningIntent, User, WeightLog
+from app.database.models import (
+    DailyEntry,
+    FoodDay,
+    Habit,
+    HabitLog,
+    MorningIntent,
+    SleepLog,
+    User,
+    VitaminIntake,
+    VitaminLog,
+    WeeklyAnalysis,
+    WeeklyReflection,
+    WeightLog,
+)
 from app.database.repositories import (
     DailyEntryRepository,
     FoodDayRepository,
     MorningIntentRepository,
     WeightLogRepository,
 )
-from app.services import food_service
+from app.services import food_service, vitamin_service
 
 FIELDS = [
     "date",
@@ -89,9 +106,7 @@ def build_csv(
     by_date_morning = {
         m.intention_date: m for m in mornings if start is None or m.intention_date >= start
     }
-    by_date_entry = {
-        e.entry_date: e for e in entries if start is None or e.entry_date >= start
-    }
+    by_date_entry = {e.entry_date: e for e in entries if start is None or e.entry_date >= start}
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\r\n")
     writer.writerow(FIELDS)
@@ -131,9 +146,7 @@ def build_csv(
     return buffer.getvalue().encode("utf-8-sig")
 
 
-def export_user_csv(
-    session: Session, user: User, *, scope: str, today: date
-) -> tuple[str, bytes]:
+def export_user_csv(session: Session, user: User, *, scope: str, today: date) -> tuple[str, bytes]:
     if scope not in SCOPES:
         raise ValueError(f"unknown export scope: {scope}")
     mornings = MorningIntentRepository(session).list_all(user.id)
@@ -144,3 +157,159 @@ def export_user_csv(
     return filename, build_csv(
         mornings, entries, scope=scope, today=today, food_days=food_days, weights=weights
     )
+
+
+_ARCHIVE_GUIDE = """Мой дневник
+
+reflection_export_*.csv — обычная выгрузка за всё время. Планы, оценки, заметки, питание и вес.
+vitamins.csv — отметки приёма. Старые общие ответы не уточняют состав.
+vitamin_catalog.csv — текущие и прежние названия витаминов.
+weekly_reflections.csv — ответы на три вопроса недели.
+habits.csv — список привычек, в том числе архивных.
+habit_logs.csv — только явные ответы «Да» или «Нет». Отсутствие записи означает, что ответа нет.
+sleep.csv — сон за день пробуждения. Оценка от 1 до 5.
+weekly_analyses.json — сохранённые ИИ-обзоры. Выгрузка не запускает новый анализ.
+
+День дневника начинается в 05:00 по местному времени. Даты в формате ГГГГ-ММ-ДД.
+Время сохранения указано в UTC. Файлы CSV записаны в UTF-8 с BOM.
+В основной выгрузке разделитель — запятая, в остальных таблицах — точка с запятой.
+В Excel для свободного текста выбери текстовый формат столбцов при импорте.
+"""
+
+
+def _sheet(archive: ZipFile, filename: str, headers: tuple, rows: Iterable[tuple]) -> None:
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, delimiter=";", lineterminator="\r\n")
+    writer.writerow(headers)
+    writer.writerows(rows)
+    archive.writestr(filename, buffer.getvalue().encode("utf-8-sig"))
+
+
+def _vitamins(archive: ZipFile, session: Session, user: User, today: date) -> None:
+    active = dict(vitamin_service.active_items(user))
+    catalog = {k.removeprefix("-"): name for k, name in (user.vitamin_catalog or active).items()}
+    rows = []
+    for model in (VitaminLog, VitaminIntake):
+        for entry in session.scalars(
+            select(model).where(model.user_id == user.id, model.vitamin_date <= today)
+        ):
+            code = label = ""
+            if isinstance(entry, VitaminIntake):
+                code = entry.item_code
+                label = vitamin_service.item_label(user, code)
+                catalog.setdefault(code, label)
+            kind = "По позиции" if code else "Общая отметка"
+            rows.append((entry.vitamin_date, _fmt_dt(entry.taken_at), kind, label, code))
+    _sheet(
+        archive,
+        "vitamins.csv",
+        ("Дата", "Время отметки UTC", "Тип", "Витамин", "Код"),
+        sorted(rows),
+    )
+    _sheet(
+        archive,
+        "vitamin_catalog.csv",
+        ("Код", "Витамин", "Статус"),
+        (
+            (code, label, "В списке" if code in active else "В архиве")
+            for code, label in catalog.items()
+        ),
+    )
+
+
+def _analysis(row: WeeklyAnalysis) -> dict:
+    # Keep even a malformed legacy cache entry readable without discarding the diary.
+    try:
+        result = json.loads(row.result_json)
+    except json.JSONDecodeError:
+        result = row.result_json
+    return {
+        "week_start": row.week_start.isoformat(),
+        "created_at_utc": _fmt_dt(row.created_at),
+        "model": row.model,
+        "review": result,
+    }
+
+
+def export_user_zip(session: Session, user: User, *, today: date) -> tuple[str, bytes]:
+    """One personal archive through the current Reflection Day. No files or model calls."""
+    uid = user.id
+    output = io.BytesIO()
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("README.txt", _ARCHIVE_GUIDE.encode("utf-8-sig"))
+        archive.writestr(*export_user_csv(session, user, scope="all", today=today))
+        _vitamins(archive, session, user, today)
+
+        habits = session.scalars(select(Habit).where(Habit.user_id == uid).order_by(Habit.id))
+        _sheet(
+            archive,
+            "habits.csv",
+            ("Привычка", "Статус", "Создана UTC"),
+            (
+                (h.name, "Активна" if h.is_active else "В архиве", _fmt_dt(h.created_at))
+                for h in habits
+            ),
+        )
+        logs = session.execute(
+            select(HabitLog, Habit.name)
+            .join(Habit, Habit.id == HabitLog.habit_id)
+            .where(HabitLog.user_id == uid, Habit.user_id == uid, HabitLog.habit_date <= today)
+            .order_by(HabitLog.habit_date, Habit.id)
+        )
+        _sheet(
+            archive,
+            "habit_logs.csv",
+            ("Дата", "Привычка", "Выполнено", "Обновлено UTC"),
+            (
+                (log.habit_date, name, "Да" if log.done else "Нет", _fmt_dt(log.updated_at))
+                for log, name in logs
+            ),
+        )
+
+        sleep = session.scalars(
+            select(SleepLog)
+            .where(SleepLog.user_id == uid, SleepLog.sleep_date <= today)
+            .order_by(SleepLog.sleep_date)
+        )
+        _sheet(
+            archive,
+            "sleep.csv",
+            ("Дата", "Сон в минутах", "Качество из 5", "Обновлено UTC"),
+            ((s.sleep_date, s.minutes, s.quality, _fmt_dt(s.updated_at)) for s in sleep),
+        )
+        weeks = session.scalars(
+            select(WeeklyReflection)
+            .where(WeeklyReflection.user_id == uid, WeeklyReflection.week_start_date <= today)
+            .order_by(WeeklyReflection.week_start_date)
+        )
+        _sheet(
+            archive,
+            "weekly_reflections.csv",
+            (
+                "Начало недели",
+                "Лучшее событие",
+                "Что забрало энергию",
+                "Чего хочется больше",
+                "Обновлено UTC",
+            ),
+            (
+                (
+                    w.week_start_date,
+                    w.best_event,
+                    w.energy_drainer,
+                    w.want_more,
+                    _fmt_dt(w.updated_at),
+                )
+                for w in weeks
+            ),
+        )
+        reviews = session.scalars(
+            select(WeeklyAnalysis)
+            .where(WeeklyAnalysis.user_id == uid, WeeklyAnalysis.week_start <= today)
+            .order_by(WeeklyAnalysis.week_start)
+        )
+        archive.writestr(
+            "weekly_analyses.json",
+            json.dumps([_analysis(r) for r in reviews], ensure_ascii=False, indent=2),
+        )
+    return f"reflic_diary_{today.isoformat()}.zip", output.getvalue()
